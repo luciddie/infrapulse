@@ -87,20 +87,73 @@ if [[ -n "${REQUESTED_COMMIT}" ]] && [[ "${REQUESTED_COMMIT}" != "${VERIFIED_SOU
 fi
 SOURCE_COMMIT="${VERIFIED_SOURCE_COMMIT}"
 
-# Check idempotent repeat deployment before mutating state or stopping app
-LAST_DIGEST="$(read_state_field "last_successful_release.digest")"
-LAST_IMAGE_ID="$(read_state_field "last_successful_release.image_id")"
-LAST_REV="$(read_state_field "last_successful_release.alembic_revision")"
+# Capture and validate the currently running release as the immutable rollback candidate
+# before any state mutation or container stop.
+JOURNAL_RUNNING_DIGEST="$(read_state_field "currently_running_image.digest")"
+JOURNAL_RUNNING_ID="$(read_state_field "currently_running_image.image_id")"
+ROLLBACK_CANDIDATE_DIGEST=""
+ROLLBACK_CANDIDATE_ID=""
 
-if [[ "${LAST_DIGEST}" == "${DIGEST}" ]] && [[ -n "${LAST_IMAGE_ID}" ]] && [[ -n "${LAST_REV}" ]]; then
-    APP_CID="$(COMPOSE_CMD_TIMEOUT=10 compose_cmd ps -q app 2>/dev/null || true)"
-    if [[ -n "${APP_CID}" ]]; then
-        RUNNING_ID="$(timeout 10 docker inspect --format='{{.Image}}' "${APP_CID}" 2>/dev/null || true)"
-        if [[ "${RUNNING_ID}" == "${LAST_IMAGE_ID}" ]]; then
-            if validate_app_and_monitoring "${LAST_IMAGE_ID}" "${LAST_REV}"; then
-                log_info "Digest ${DIGEST} is already deployed, healthy, and at expected revision ${LAST_REV}. No-op."
-                exit 0
-            fi
+APP_CID=""
+if ! APP_CID="$(COMPOSE_CMD_TIMEOUT=10 compose_cmd ps -q app)"; then
+    log_error "Failed to query running application container via docker compose ps."
+    exit 1
+fi
+APP_CID="$(printf '%s' "${APP_CID}" | sed '/^$/d')"
+APP_CID_COUNT="$(printf '%s\n' "${APP_CID}" | sed '/^$/d' | wc -l | tr -d '[:space:]')"
+if (( APP_CID_COUNT > 1 )); then
+    log_error "Multiple running application containers detected (${APP_CID_COUNT}); refusing ambiguous deployment."
+    exit 1
+fi
+
+if [[ -n "${APP_CID}" ]]; then
+    if ! ACTUAL_RUNNING_ID="$(timeout 10 docker inspect --format='{{.Image}}' "${APP_CID}")"; then
+        log_error "Failed to inspect running application container '${APP_CID}'."
+        exit 1
+    fi
+    ACTUAL_RUNNING_ID="$(printf '%s' "${ACTUAL_RUNNING_ID}" | tr -d '[:space:]')"
+    if [[ -z "${ACTUAL_RUNNING_ID}" ]]; then
+        log_error "Empty image ID returned while inspecting running application container '${APP_CID}'."
+        exit 1
+    fi
+    if [[ -z "${JOURNAL_RUNNING_DIGEST}" ]] || [[ -z "${JOURNAL_RUNNING_ID}" ]]; then
+        log_error "Running application container (${ACTUAL_RUNNING_ID}) has no matching currently_running_image in ${STATE_FILE}. Operator reconciliation required."
+        exit 1
+    fi
+    if ! validate_digest_format "${JOURNAL_RUNNING_DIGEST}"; then
+        log_error "Invalid currently_running_image.digest in ${STATE_FILE}. Operator reconciliation required."
+        exit 1
+    fi
+    if [[ "${ACTUAL_RUNNING_ID}" != "${JOURNAL_RUNNING_ID}" ]]; then
+        log_error "Release state mismatch: running container image '${ACTUAL_RUNNING_ID}' != journal currently_running_image '${JOURNAL_RUNNING_ID}'. Failing closed."
+        exit 1
+    fi
+    ROLLBACK_CANDIDATE_DIGEST="${JOURNAL_RUNNING_DIGEST}"
+    ROLLBACK_CANDIDATE_ID="${JOURNAL_RUNNING_ID}"
+
+    # Check idempotent repeat deployment using live image ID and verified image/DB schema
+    if [[ "${JOURNAL_RUNNING_DIGEST}" == "${DIGEST}" ]]; then
+        REQ_LOCAL_ID=""
+        if ! REQ_LOCAL_ID="$(timeout 10 docker inspect --format='{{.Id}}' "${IMAGE_REF}")"; then
+            log_error "Failed to inspect expected local image identity '${IMAGE_REF}' for running digest ${DIGEST}. Failing closed."
+            exit 1
+        fi
+        REQ_LOCAL_ID="$(printf '%s' "${REQ_LOCAL_ID}" | tr -d '[:space:]')"
+        if [[ -z "${REQ_LOCAL_ID}" ]]; then
+            log_error "Empty local image ID returned for '${IMAGE_REF}'. Failing closed."
+            exit 1
+        fi
+        if [[ "${REQ_LOCAL_ID}" != "${ACTUAL_RUNNING_ID}" ]]; then
+            log_error "Digest/image ID inconsistency: ${IMAGE_REF} resolves to '${REQ_LOCAL_ID}' != running '${ACTUAL_RUNNING_ID}'. Failing closed."
+            exit 1
+        fi
+        wait_for_postgres_healthy
+        EXPECTED_IDEMPOTENT_HEAD="$(get_image_alembic_head)"
+        ACTUAL_IDEMPOTENT_REV="$(get_db_alembic_revision)"
+        if [[ "${ACTUAL_IDEMPOTENT_REV}" == "${EXPECTED_IDEMPOTENT_HEAD}" ]] \
+            && validate_app_and_monitoring "${ACTUAL_RUNNING_ID}" "${EXPECTED_IDEMPOTENT_HEAD}"; then
+            log_info "Digest ${DIGEST} is already deployed, healthy, and at expected revision ${EXPECTED_IDEMPOTENT_HEAD}. No-op."
+            exit 0
         fi
     fi
 fi
@@ -149,15 +202,13 @@ log_info "Ensuring PostgreSQL and monitoring dependencies are running..."
 compose_cmd up -d --no-build postgres prometheus grafana alertmanager
 wait_for_postgres_healthy
 
-# 9. Record current image digest and database migration revision
+# 9. Record current database migration revision
 SCHEMA_BEFORE="$(get_db_alembic_revision)"
 EXPECTED_HEAD="$(get_image_alembic_head)"
-PREV_SUCCESS_DIGEST="$(read_state_field "last_successful_release.digest")"
-PREV_SUCCESS_ID="$(read_state_field "last_successful_release.image_id")"
 write_state_atomic attempt "schema_before=${SCHEMA_BEFORE}"
 
 # 10. Quiesce existing application when present
-if [[ -n "$(compose_cmd ps -q app 2>/dev/null || true)" ]]; then
+if [[ -n "${APP_CID}" ]]; then
     log_info "Stopping existing application container..."
     compose_cmd stop app
 fi
@@ -227,19 +278,21 @@ if [[ "${APP_START_OK}" != "true" ]] || ! validate_app_and_monitoring "${TARGET_
     log_error "Post-deployment startup or health validation failed. Stopping unhealthy application container..."
     compose_cmd stop app || true
 
-    if [[ -n "${PREV_SUCCESS_DIGEST}" ]] && [[ "${SCHEMA_BEFORE}" == "${SCHEMA_AFTER}" ]] && [[ "${SCHEMA_BEFORE}" != "uninitialized" ]]; then
-        log_warn "Schema unchanged (${SCHEMA_BEFORE}); attempting conservative rollback to ${PREV_SUCCESS_DIGEST}..."
-        PREV_REF="${IMAGE_REPO}@${PREV_SUCCESS_DIGEST}"
-        export INFRAPULSE_DIGEST="${PREV_SUCCESS_DIGEST}"
-        if verify_server_attestations "${PREV_REF}" \
+    if [[ -n "${ROLLBACK_CANDIDATE_DIGEST}" ]] && [[ -n "${ROLLBACK_CANDIDATE_ID}" ]] && [[ "${SCHEMA_BEFORE}" == "${SCHEMA_AFTER}" ]] && [[ "${SCHEMA_BEFORE}" != "uninitialized" ]]; then
+        log_warn "Schema unchanged (${SCHEMA_BEFORE}); attempting conservative rollback to ${ROLLBACK_CANDIDATE_DIGEST}..."
+        PREV_REF="${IMAGE_REPO}@${ROLLBACK_CANDIDATE_DIGEST}"
+        export INFRAPULSE_DIGEST="${ROLLBACK_CANDIDATE_DIGEST}"
+        if validate_digest_format "${ROLLBACK_CANDIDATE_DIGEST}" \
+            && verify_server_attestations "${PREV_REF}" \
             && docker inspect "${PREV_REF}" >/dev/null 2>&1 \
             && [[ "$(docker inspect --format='{{.Os}}/{{.Architecture}}' "${PREV_REF}")" == "linux/amd64" ]] \
-            && [[ "$(docker inspect --format='{{.Id}}' "${PREV_REF}")" == "${PREV_SUCCESS_ID}" ]] \
+            && [[ "$(docker inspect --format='{{.Id}}' "${PREV_REF}")" == "${ROLLBACK_CANDIDATE_ID}" ]] \
+            && [[ "$(get_image_alembic_head)" == "${SCHEMA_BEFORE}" ]] \
             && compose_cmd up -d --no-build --no-deps app \
-            && validate_app_and_monitoring "${PREV_SUCCESS_ID}" "${SCHEMA_BEFORE}"; then
+            && validate_app_and_monitoring "${ROLLBACK_CANDIDATE_ID}" "${SCHEMA_BEFORE}"; then
             write_state_atomic rollback_success \
-                "digest=${PREV_SUCCESS_DIGEST}" \
-                "image_id=${PREV_SUCCESS_ID}" \
+                "digest=${ROLLBACK_CANDIDATE_DIGEST}" \
+                "image_id=${ROLLBACK_CANDIDATE_ID}" \
                 "completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             write_state_atomic attempt "result=failed" "rollback_result=succeeded"
             log_warn "Conservative rollback succeeded, but deployment ${ATTEMPT_ID} is marked FAILED."
