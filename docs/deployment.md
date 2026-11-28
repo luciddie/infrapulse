@@ -50,8 +50,51 @@ Configure a GitHub Environment named **`staging`** (optionally with required rev
 
 [`scripts/deploy/lib.sh`](../scripts/deploy/lib.sh) atomically updates `/opt/infrapulse/state/release.json` via `os.replace` while keeping `last_successful_release` intact during in-progress attempts.
 
+- **State Invariants:**
+  - `currently_running_image`: Actual running `app` container digest and local Docker image ID (verified against `docker inspect` before every deployment).
+  - `last_successful_release` / `previous_successful_image`: Historical audit records of the most recent completed `deploy.sh` upgrades (`rollback.sh` preserves this history without overwriting `last_successful_release`).
+  - **Automatic Rollback Candidate:** Captured from `currently_running_image` in preflight **only** after confirming it matches the live `app` container's `Image` ID. If the journal and live container disagree, or `currently_running_image` is missing while `app` is running, `deploy.sh` fails closed before mutating state or stopping `app`.
 - **States:** `preflight` → `image_verified` → `application_stopped` → `backup_completed` → `migration_started` → `migration_completed` → `application_started` → `validation_completed` → `succeeded` (or `rolled_back` / `recovery_required`).
-- **Signals & Reconciliation:** `INT`/`TERM`/`HUP` traps mark `result=interrupted`. `SIGKILL` or power loss leaves `result=in_progress`. On the next run, `deploy.sh` inspects `active_attempt.phase`: if interrupted during `migration_started` or `recovery_required`, it fails closed until an operator inspects the DB schema.
+- **Signals & Reconciliation:** `INT`/`TERM`/`HUP` traps mark `result=interrupted`. `SIGKILL` or power loss leaves `result=in_progress`. On the next run, `deploy.sh` and `rollback.sh` fail closed until an operator completes safe recovery.
+
+### Safe Operator Recovery Procedure
+
+When `release.json` has `result` in `in_progress`, `interrupted`, or `recovery_required`, run recovery inside a lock-held Bash subshell (releasing the lock automatically on exit):
+
+```bash
+(
+  set -euo pipefail
+  source /opt/infrapulse/scripts/deploy/lib.sh
+  exec 9>"${LOCK_FILE}"
+  flock -n 9 || { echo "Deployment lock is held; aborting recovery."; exit 1; }
+
+  # 1. Preserve release.json (never delete it or mark an unverified attempt succeeded)
+  cat "${STATE_FILE}"
+
+  # 2. Inspect live container, DB revision, and backup integrity
+  # Note: matching alembic_version alone does not prove no partial migration occurred;
+  # inspect active_attempt.phase and PostgreSQL schema/data before proceeding.
+  export INFRAPULSE_DIGEST="sha256:<verified-recovery-digest>"
+  verify_server_attestations "${IMAGE_REPO}@${INFRAPULSE_DIGEST}"
+  compose_cmd ps -a
+  ACTUAL_REV="$(get_db_alembic_revision)"
+  TARGET_HEAD="$(get_image_alembic_head)"
+  test "${ACTUAL_REV}" = "${TARGET_HEAD}"
+  (cd "${BACKUP_DIR}" && sha256sum -c "$(basename "<latest-backup.dump.sha256>")")
+  compose_cmd exec -T postgres pg_restore --list < "${BACKUP_DIR}/<latest-backup.dump>" >/dev/null
+
+  # 3. Restore app and validate health, image ID, DB, and Prometheus BEFORE reconciling state
+  TARGET_ID="$(docker inspect --format='{{.Id}}' "${IMAGE_REPO}@${INFRAPULSE_DIGEST}")"
+  compose_cmd up -d --no-build --no-deps app
+  validate_app_and_monitoring "${TARGET_ID}" "${ACTUAL_REV}"
+
+  # 4. Persist currently_running_image FIRST, then clear active_attempt only after it is saved
+  write_state_atomic running_image "digest=${INFRAPULSE_DIGEST}" "image_id=${TARGET_ID}"
+  write_state_atomic attempt "phase=recovered_by_operator" "result=recovered" "completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+)
+```
+
+If any validation step fails, the subshell exits non-zero, preserves the unresolved `recovery_required` / `interrupted` state in `release.json`, and releases file descriptor `9`.
 
 ## 6. PostgreSQL Backup & Tested Restore Procedure
 
@@ -67,8 +110,8 @@ docker compose exec -T postgres pg_restore -U infrapulse -d infrapulse_restore_t
 
 ## 7. Conservative Rollback & Migration Compatibility
 
-- **Automatic rollback (`deploy.sh`):** Permitted **only** when `previous_successful_image` exists, its image is available, and `schema_before == schema_after`. Even when automatic rollback succeeds, `deploy.sh` exits non-zero so the failed deployment is never reported as green.
-- **Manual rollback (`scripts/deploy/rollback.sh`):** Acquires `deploy.lock`, verifies `CURRENT_DB_REV == TARGET_IMAGE_HEAD`, replaces `app` with `--no-build --no-deps`, and re-validates health/readiness.
+- **Automatic rollback (`deploy.sh`):** Permitted **only** when a verified `currently_running_image` (matching the live `app` container `Image` ID) was captured in preflight, its attestations and head revision pass, and `schema_before == schema_after`. This ensures manual rollback to `A` followed by a failed upgrade to `B` rolls back to `A` rather than `last_successful_release` (`B`). Even when automatic rollback succeeds, `deploy.sh` exits non-zero so the failed deployment is never reported as green.
+- **Manual rollback (`scripts/deploy/rollback.sh`):** Acquires `deploy.lock`, verifies `CURRENT_DB_REV == TARGET_IMAGE_HEAD`, replaces `app` with `--no-build --no-deps`, updates `currently_running_image` while preserving `last_successful_release` / `previous_successful_image` history, and re-validates health/readiness.
 - **Incompatible schemas:** If `alembic upgrade head` changed the schema before failure, rollback is **blocked** (`recovery_required`). Never run `alembic downgrade` or restore backups over live data automatically.
 
 ## 8. Security Boundaries & Known Limitations
