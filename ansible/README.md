@@ -175,6 +175,8 @@ ansible-playbook playbooks/configure.yml \
   --vault-password-file ~/.config/infrapulse/ansible-vault.pass
 ```
 
+> **Upgrading from older `lib.sh` versions**: When upgrading an existing deployment directory whose previous `scripts/deploy/lib.sh` predates `config_publication.pending` support, an interruption *before* `lib.sh` is replaced leaves the older `lib.sh` unable to block a direct manual `deploy.sh`/`rollback.sh` invocation (`deploy.yml` still blocks it). Perform that initial `configure.yml` upgrade in a maintenance window with no concurrent manual `deploy.sh`/`rollback.sh` runs, and confirm `configure.yml` finishes cleanly before any manual deployment or rollback.
+
 ### WSL2 Limitations & Future SSH-Managed Linux Servers
 
 - **WSL2**: Docker Desktop provides the daemon; `docker` role intentionally refuses to install a second `dockerd`. `/mnt/c` permissions do not support `0600` cleanly, so Ansible runs from a Linux-native working copy and targets `/opt/infrapulse-ansible` on ext4.
