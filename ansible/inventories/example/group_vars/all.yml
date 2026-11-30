@@ -1,0 +1,16 @@
+---
+# Educational example group variables for remote Linux servers.
+infrapulse_deploy_root: /opt/infrapulse
+infrapulse_compose_project: infrapulse
+infrapulse_owner: deploy
+infrapulse_group: deploy
+
+infrapulse_port_app: 8000
+infrapulse_port_postgres: 5432
+infrapulse_port_prometheus: 9090
+infrapulse_port_grafana: 3000
+infrapulse_port_alertmanager: 9093
+
+infrapulse_monitoring_enabled: "true"
+infrapulse_telegram_enabled: "false"
+infrapulse_deploy_enabled: false

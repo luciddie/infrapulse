@@ -1,0 +1,90 @@
+---
+- name: Verify required Linux CLI utilities are installed
+  ansible.builtin.command:
+    argv:
+      - which
+      - "{{ item }}"
+  loop:
+    - bash
+    - timeout
+    - flock
+    - curl
+    - python3
+    - sha256sum
+    - awk
+  register: common_tool_checks
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Collect missing required Linux utilities
+  ansible.builtin.set_fact:
+    common_missing_tools: >-
+      {{ common_tool_checks.results | selectattr('rc', 'ne', 0) | map(attribute='item') | list }}
+
+- name: Install missing common packages when explicitly authorized
+  ansible.builtin.apt:
+    name:
+      - bash
+      - coreutils
+      - curl
+      - gawk
+      - python3
+      - util-linux
+    state: present
+    update_cache: true
+  become: true
+  when:
+    - common_missing_tools | length > 0
+    - infrapulse_install_common_packages | default(false) | bool
+    - ansible_facts['os_family'] | default('') == 'Debian'
+
+- name: Note predicted package installation in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Check mode active: missing tools ({{ common_missing_tools | join(', ') }}) would be installed
+      via apt when infrapulse_install_common_packages=true, not verified as present.
+  when:
+    - ansible_check_mode
+    - common_missing_tools | length > 0
+    - infrapulse_install_common_packages | default(false) | bool
+
+- name: Recheck required Linux CLI utilities after package installation
+  ansible.builtin.command:
+    argv:
+      - which
+      - "{{ item }}"
+  loop:
+    - bash
+    - timeout
+    - flock
+    - curl
+    - python3
+    - sha256sum
+    - awk
+  register: common_tool_rechecks
+  changed_when: false
+  failed_when: false
+  when:
+    - not ansible_check_mode
+    - common_missing_tools | length > 0
+    - infrapulse_install_common_packages | default(false) | bool
+
+- name: Compute remaining missing utilities after installation
+  ansible.builtin.set_fact:
+    common_remaining_missing_tools: >-
+      {{
+        (common_tool_rechecks.results | selectattr('rc', 'ne', 0) | map(attribute='item') | list)
+        if (common_tool_rechecks is defined and not (common_tool_rechecks.skipped | default(false)))
+        else common_missing_tools
+      }}
+  when: not (ansible_check_mode and (infrapulse_install_common_packages | default(false) | bool))
+
+- name: Assert all required Linux CLI utilities are present
+  ansible.builtin.assert:
+    that:
+      - common_remaining_missing_tools | length == 0
+    fail_msg: >-
+      Missing required Linux utilities: {{ common_remaining_missing_tools | join(', ') }}.
+      Set infrapulse_install_common_packages=true or install them manually.
+  when: not (ansible_check_mode and (infrapulse_install_common_packages | default(false) | bool))

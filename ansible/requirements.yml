@@ -1,0 +1,4 @@
+---
+# No external Ansible Galaxy collections are required for Stage 15.
+# All tasks use ansible.builtin modules to minimize supply-chain surface.
+collections: []

@@ -1,0 +1,8 @@
+---
+- name: Configure isolated InfraPulse Ansible environment
+  hosts: infrapulse_hosts
+  gather_facts: true
+  roles:
+    - role: infrapulse
+      vars:
+        infrapulse_role_action: configure

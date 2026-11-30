@@ -1,0 +1,45 @@
+---
+# Repository root (resolved relative to the synchronized Linux-native playbook directory)
+infrapulse_repo_root: "{{ (playbook_dir + '/../..') | realpath }}"
+
+# Isolated Ansible-managed environment identity
+infrapulse_deploy_root: /opt/infrapulse-ansible
+infrapulse_compose_project: infrapulse-ansible
+infrapulse_owner: "{{ ansible_facts['user_id'] | default(lookup('env', 'USER')) }}"
+infrapulse_group: "{{ infrapulse_owner }}"
+
+# Loopback-only published ports (verified free on Windows and WSL2)
+infrapulse_port_app: 28000
+infrapulse_port_postgres: 25432
+infrapulse_port_prometheus: 29090
+infrapulse_port_grafana: 23000
+infrapulse_port_alertmanager: 29093
+
+# Application settings (safe test defaults)
+infrapulse_db_name: infrapulse
+infrapulse_db_user: infrapulse
+infrapulse_monitoring_enabled: "false"
+infrapulse_monitoring_interval: 60
+infrapulse_monitoring_workers: 4
+infrapulse_incident_failure_threshold: 3
+infrapulse_service_incident_failure_threshold: 3
+infrapulse_telegram_enabled: "false"
+
+# Provisional resource limits (8 GB Windows host / WSL2 memory safety)
+infrapulse_mem_limit_postgres: 256m
+infrapulse_mem_limit_app: 256m
+infrapulse_mem_limit_prometheus: 256m
+infrapulse_mem_limit_grafana: 384m
+infrapulse_mem_limit_alertmanager: 128m
+infrapulse_grafana_stop_grace_period: 30s
+
+# Deployment engine safety settings
+infrapulse_min_free_kb: 512000
+infrapulse_deploy_enabled: false
+infrapulse_release_digest: ""
+infrapulse_release_commit: ""
+
+# Bootstrap safety defaults (never auto-mutate system Docker/gh without explicit opt-in)
+infrapulse_install_common_packages: false
+infrapulse_install_gh_cli: false
+infrapulse_require_gh_auth: true

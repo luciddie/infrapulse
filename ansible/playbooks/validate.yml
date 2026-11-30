@@ -1,0 +1,8 @@
+---
+- name: Validate InfraPulse application and monitoring health
+  hosts: infrapulse_hosts
+  gather_facts: false
+  roles:
+    - role: infrapulse
+      vars:
+        infrapulse_role_action: validate

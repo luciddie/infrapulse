@@ -32,7 +32,7 @@ jobs:
         run: |
           docker run --rm -v "${GITHUB_WORKSPACE}:/repo:ro" -w /repo \
             rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
-            -no-color .github/workflows/deploy.yml .github/workflows/deploy-validation.yml .github/workflows/ci.yml
+            -no-color .github/workflows/deploy.yml .github/workflows/deploy-validation.yml .github/workflows/ci.yml .github/workflows/ansible-validation.yml
 
       - name: Validate deployment scripts with ShellCheck
         run: |

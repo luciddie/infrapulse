@@ -1,0 +1,48 @@
+---
+- name: Read /proc/version to detect WSL2 vs conventional Linux
+  ansible.builtin.slurp:
+    src: /proc/version
+  register: docker_proc_version
+  check_mode: false
+
+- name: Set WSL2 platform fact
+  ansible.builtin.set_fact:
+    infrapulse_is_wsl2: "{{ ('microsoft' in (docker_proc_version.content | b64decode | lower)) }}"
+
+- name: Note conventional Linux Docker setup boundary
+  ansible.builtin.debug:
+    msg: >-
+      Running on conventional Linux (non-WSL2). Docker daemon installation is not automated in Stage 15;
+      validating existing Docker Engine and Compose v2 availability only.
+  when: not (infrapulse_is_wsl2 | bool)
+
+- name: Validate Docker daemon connectivity as non-root user
+  ansible.builtin.command:
+    argv:
+      - docker
+      - info
+      - --format
+      - "{{ '{{.ServerVersion}}' }}"
+  register: docker_info_result
+  changed_when: false
+  check_mode: false
+
+- name: Validate Docker Compose v2 CLI availability
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - version
+      - --short
+  register: docker_compose_result
+  changed_when: false
+  check_mode: false
+
+- name: Assert Docker Engine and Docker Compose are operational
+  ansible.builtin.assert:
+    that:
+      - docker_info_result.rc == 0
+      - docker_info_result.stdout | trim | length > 0
+      - docker_compose_result.rc == 0
+      - docker_compose_result.stdout | trim | length > 0
+    fail_msg: "Docker daemon or Docker Compose v2 is unavailable. In WSL2, verify Docker Desktop integration is enabled."

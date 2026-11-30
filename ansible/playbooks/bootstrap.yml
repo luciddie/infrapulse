@@ -1,0 +1,8 @@
+---
+- name: Bootstrap and validate InfraPulse host prerequisites
+  hosts: infrapulse_hosts
+  gather_facts: true
+  roles:
+    - role: common
+    - role: docker
+    - role: github_cli

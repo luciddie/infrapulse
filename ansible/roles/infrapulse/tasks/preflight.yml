@@ -1,0 +1,52 @@
+---
+- name: Reject unsafe deployment roots, project names, and path traversal
+  ansible.builtin.assert:
+    that:
+      - infrapulse_deploy_root | string | length > 5
+      - "'..' not in (infrapulse_deploy_root | string)"
+      - "'..' not in (infrapulse_compose_project | string)"
+      - >-
+        (infrapulse_deploy_root == '/opt/infrapulse-ansible' and infrapulse_compose_project == 'infrapulse-ansible')
+        or
+        (infrapulse_deploy_root == '/tmp/infrapulse-ansible-ci' and infrapulse_compose_project == 'infrapulse-ansible-ci')
+      - infrapulse_telegram_enabled | string | lower == 'false'
+      - infrapulse_monitoring_enabled | string | lower == 'false'
+    fail_msg: >-
+      Rejected unsafe or unapproved environment identity:
+      deploy_root={{ infrapulse_deploy_root }}, project={{ infrapulse_compose_project }}.
+
+- name: Stat deployment root to check for symlinks
+  ansible.builtin.stat:
+    path: "{{ infrapulse_deploy_root }}"
+    follow: false
+  register: infrapulse_preflight_root_stat
+  check_mode: false
+
+- name: Reject symlinked deployment root
+  ansible.builtin.assert:
+    that:
+      - not (infrapulse_preflight_root_stat.stat.islnk | default(false))
+    fail_msg: "Deployment root {{ infrapulse_deploy_root }} must not be a symlink."
+  when: infrapulse_preflight_root_stat.stat.exists | default(false)
+
+- name: Stat managed subdirectories to check for symlinks
+  ansible.builtin.stat:
+    path: "{{ infrapulse_deploy_root }}/{{ item }}"
+    follow: false
+  loop:
+    - state
+    - backups
+    - locks
+    - logs
+    - scripts
+    - monitoring
+  register: infrapulse_preflight_subdir_stats
+  check_mode: false
+
+- name: Reject symlinked managed subdirectories
+  ansible.builtin.assert:
+    that:
+      - not (item.stat.islnk | default(false))
+    fail_msg: "Managed path {{ item.stat.path }} must not be a symlink."
+  loop: "{{ infrapulse_preflight_subdir_stats.results }}"
+  when: item.stat.exists | default(false)

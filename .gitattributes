@@ -1,1 +1,2 @@
 scripts/deploy/**/*.sh text eol=lf
+ansible/** text eol=lf
