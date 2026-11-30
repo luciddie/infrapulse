@@ -1,0 +1,8 @@
+---
+- name: Deploy verified immutable InfraPulse release via deploy.sh
+  hosts: infrapulse_hosts
+  gather_facts: false
+  roles:
+    - role: infrapulse
+      vars:
+        infrapulse_role_action: deploy

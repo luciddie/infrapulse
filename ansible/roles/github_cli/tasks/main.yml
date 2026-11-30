@@ -1,0 +1,52 @@
+---
+- name: Check GitHub CLI installation
+  ansible.builtin.command:
+    argv:
+      - gh
+      - --version
+  register: gh_version_result
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Assert GitHub CLI is installed
+  ansible.builtin.assert:
+    that:
+      - gh_version_result.rc == 0
+    fail_msg: "GitHub CLI (gh) is not installed. Install gh >= 2.49+ from the official GitHub CLI APT repository."
+
+- name: Verify gh attestation verify supports all required flags
+  ansible.builtin.command:
+    argv:
+      - gh
+      - attestation
+      - verify
+      - --help
+  register: gh_attestation_help
+  changed_when: false
+  check_mode: false
+
+- name: Assert required attestation verification flags are supported
+  ansible.builtin.assert:
+    that:
+      - "'--repo' in gh_attestation_help.stdout"
+      - "'--signer-workflow' in gh_attestation_help.stdout"
+      - "'--source-ref' in gh_attestation_help.stdout"
+      - "'--source-digest' in gh_attestation_help.stdout"
+      - "'--predicate-type' in gh_attestation_help.stdout"
+      - "'--format' in gh_attestation_help.stdout"
+    fail_msg: >-
+      Installed gh CLI lacks required `gh attestation verify` flags
+      (--repo, --signer-workflow, --source-ref, --source-digest, --predicate-type, --format).
+
+- name: Verify GitHub CLI authentication status without exposing credentials
+  ansible.builtin.command:
+    argv:
+      - gh
+      - auth
+      - status
+  register: gh_auth_result
+  changed_when: false
+  no_log: true
+  check_mode: false
+  when: infrapulse_require_gh_auth | default(true) | bool

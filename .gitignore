@@ -23,3 +23,10 @@ build/
 data/oui.csv
 
 /secrets/
+
+# Ansible & Vault
+.vault_pass*
+*.vault-pass
+vault.yml
+*.retry
+ansible/.cache/

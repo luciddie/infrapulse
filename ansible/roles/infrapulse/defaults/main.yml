@@ -1,0 +1,5 @@
+---
+infrapulse_deploy_enabled: false
+infrapulse_validate_after_deploy: true
+infrapulse_min_free_kb: 512000
+infrapulse_compose_expected_repo: ghcr.io/luciddie/infrapulse

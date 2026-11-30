@@ -1,0 +1,6 @@
+---
+# Fictional example variables for Ansible Vault (kept outside group_vars so it is never auto-loaded).
+# Copy this file OUTSIDE the Git repository (for example, ~/.config/infrapulse/ansible-vault.yml),
+# set a staging-only password matching [A-Za-z0-9_@%+=:,.-]+ (min 12 chars), and encrypt it with:
+#   ansible-vault encrypt ~/.config/infrapulse/ansible-vault.yml --vault-password-file ~/.config/infrapulse/ansible-vault.pass
+vault_infrapulse_postgres_password: "fictional-staging-only-password-change-me"

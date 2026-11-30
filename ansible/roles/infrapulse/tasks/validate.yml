@@ -1,0 +1,215 @@
+---
+- name: Run shared environment isolation and symlink safety preflight
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Skip live runtime validation in Ansible check mode
+  ansible.builtin.debug:
+    msg: "Check mode active: skipping live HTTP health, container identity, database, and Prometheus probes."
+  when: ansible_check_mode
+
+- name: Validate live InfraPulse application, container identity, schema, and monitoring stack
+  when: not ansible_check_mode
+  block:
+    - name: Read release state journal
+      ansible.builtin.slurp:
+        src: "{{ infrapulse_deploy_root }}/state/release.json"
+      register: infrapulse_state_raw
+
+    - name: Parse release state journal
+      ansible.builtin.set_fact:
+        infrapulse_release_state: "{{ infrapulse_state_raw.content | b64decode | from_json }}"
+
+    - name: Assert release state matches expected digest when specified
+      ansible.builtin.assert:
+        that:
+          - infrapulse_release_state.currently_running_image.digest is match('^sha256:[0-9a-f]{64}$')
+          - infrapulse_release_state.currently_running_image.image_id | default('') | length > 0
+          - (infrapulse_release_digest | default('') == '') or (infrapulse_release_state.currently_running_image.digest == infrapulse_release_digest)
+        fail_msg: "Release state digest or image_id mismatch or invalid."
+
+    - name: Query running app container ID
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ infrapulse_compose_project }}"
+          - --env-file
+          - "{{ infrapulse_deploy_root }}/.env"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.yml"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.deploy.yml"
+          - ps
+          - -q
+          - app
+      register: infrapulse_app_cid_cmd
+      changed_when: false
+      environment:
+        INFRAPULSE_DIGEST: "{{ infrapulse_release_state.currently_running_image.digest }}"
+
+    - name: Assert exactly one running app container exists
+      ansible.builtin.assert:
+        that:
+          - (infrapulse_app_cid_cmd.stdout_lines | length) == 1
+          - (infrapulse_app_cid_cmd.stdout | trim | length) > 0
+        fail_msg: "Expected exactly one running app container."
+
+    - name: Inspect live app container Image ID
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - --format
+          - "{{ '{{.Image}}' }}"
+          - "{{ infrapulse_app_cid_cmd.stdout | trim }}"
+      register: infrapulse_live_container_img
+      changed_when: false
+
+    - name: Inspect local image ID for journal digest reference
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - --format
+          - "{{ '{{.Id}}' }}"
+          - "{{ infrapulse_compose_expected_repo }}@{{ infrapulse_release_state.currently_running_image.digest }}"
+      register: infrapulse_expected_local_img
+      changed_when: false
+
+    - name: Assert live container Image ID matches local digest image ID and release journal
+      ansible.builtin.assert:
+        that:
+          - (infrapulse_live_container_img.stdout | trim) == (infrapulse_expected_local_img.stdout | trim)
+          - (infrapulse_live_container_img.stdout | trim) == infrapulse_release_state.currently_running_image.image_id
+        fail_msg: >-
+          Container image ID mismatch: live={{ infrapulse_live_container_img.stdout | trim }},
+          digest_ref={{ infrapulse_expected_local_img.stdout | trim }},
+          journal={{ infrapulse_release_state.currently_running_image.image_id }}.
+
+    - name: Query actual PostgreSQL alembic_version
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ infrapulse_compose_project }}"
+          - --env-file
+          - "{{ infrapulse_deploy_root }}/.env"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.yml"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.deploy.yml"
+          - exec
+          - -T
+          - postgres
+          - psql
+          - -U
+          - "{{ infrapulse_db_user }}"
+          - -d
+          - "{{ infrapulse_db_name }}"
+          - -tAc
+          - SELECT version_num FROM alembic_version
+      register: infrapulse_db_rev_cmd
+      changed_when: false
+      environment:
+        INFRAPULSE_DIGEST: "{{ infrapulse_release_state.currently_running_image.digest }}"
+
+    - name: Query expected Alembic head from running verified app image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ infrapulse_compose_project }}"
+          - --env-file
+          - "{{ infrapulse_deploy_root }}/.env"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.yml"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.deploy.yml"
+          - exec
+          - -T
+          - app
+          - alembic
+          - heads
+      register: infrapulse_img_head_cmd
+      changed_when: false
+      environment:
+        INFRAPULSE_DIGEST: "{{ infrapulse_release_state.currently_running_image.digest }}"
+
+    - name: Assert PostgreSQL alembic_version matches single verified image head and applicable journal
+      ansible.builtin.assert:
+        that:
+          - (infrapulse_img_head_cmd.stdout_lines | length) == 1
+          - (infrapulse_img_head_cmd.stdout.split() | length) >= 1
+          - (infrapulse_db_rev_cmd.stdout | trim | length) > 0
+          - (infrapulse_db_rev_cmd.stdout | trim) == (infrapulse_img_head_cmd.stdout.split()[0] | trim)
+          - >-
+            (infrapulse_release_state.last_successful_release.digest | default('') != infrapulse_release_state.currently_running_image.digest)
+            or ((infrapulse_db_rev_cmd.stdout | trim) == infrapulse_release_state.last_successful_release.alembic_revision)
+        fail_msg: >-
+          Alembic revision mismatch or ambiguous head: db={{ infrapulse_db_rev_cmd.stdout | trim }},
+          image_heads={{ infrapulse_img_head_cmd.stdout_lines }},
+          journal={{ infrapulse_release_state.last_successful_release.alembic_revision | default('') }}.
+
+    - name: Probe FastAPI /health endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ infrapulse_port_app }}/health"
+        return_content: true
+      register: infrapulse_health_resp
+      retries: 5
+      delay: 2
+      until: infrapulse_health_resp.status == 200
+
+    - name: Assert FastAPI /health reports healthy
+      ansible.builtin.assert:
+        that:
+          - infrapulse_health_resp.json.status == 'healthy'
+
+    - name: Probe FastAPI /ready endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ infrapulse_port_app }}/ready"
+        return_content: true
+      register: infrapulse_ready_resp
+
+    - name: Assert FastAPI /ready reports database connected
+      ansible.builtin.assert:
+        that:
+          - infrapulse_ready_resp.json.database == 'connected'
+
+    - name: Probe FastAPI /metrics endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ infrapulse_port_app }}/metrics"
+        return_content: true
+      register: infrapulse_metrics_resp
+
+    - name: Assert Prometheus metrics include infrapulse_monitoring_enabled
+      ansible.builtin.assert:
+        that:
+          - "'infrapulse_monitoring_enabled' in infrapulse_metrics_resp.content"
+
+    - name: Probe Prometheus health and active targets
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ infrapulse_port_prometheus }}/api/v1/targets"
+        return_content: true
+      register: infrapulse_prom_targets
+      retries: 6
+      delay: 3
+      until: >-
+        infrapulse_prom_targets.status == 200 and
+        (infrapulse_prom_targets.json.data.activeTargets | selectattr('labels.job', 'equalto', 'infrapulse') | map(attribute='health') | list) == ['up']
+
+    - name: Probe Grafana /api/health endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ infrapulse_port_grafana }}/api/health"
+        status_code: 200
+      retries: 5
+      delay: 2
+
+    - name: Probe Alertmanager /-/healthy endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ infrapulse_port_alertmanager }}/-/healthy"
+        status_code: 200
+      retries: 5
+      delay: 2

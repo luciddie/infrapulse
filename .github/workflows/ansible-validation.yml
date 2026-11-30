@@ -1,0 +1,244 @@
+name: InfraPulse Ansible Validation
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ansible-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ansible-lint-and-syntax:
+    name: Lint, inventory, and syntax validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: ansible/requirements.txt
+
+      - name: Install pinned Ansible tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ansible/requirements.txt
+          python -m pip check
+
+      - name: Run yamllint and ansible-lint
+        working-directory: ansible
+        run: |
+          yamllint .
+          ansible-lint .
+
+      - name: Validate inventories and playbook syntax
+        working-directory: ansible
+        run: |
+          ansible --version
+          ansible-inventory -i inventories/local/hosts.yml --list >/dev/null
+          ansible-inventory -i inventories/example/hosts.yml --list >/dev/null
+          for pb in playbooks/bootstrap.yml playbooks/configure.yml playbooks/deploy.yml playbooks/validate.yml playbooks/site.yml; do
+            ansible-playbook -i inventories/local/hosts.yml --syntax-check "$pb"
+          done
+
+      - name: Run Compose security and lock-contention regression tests
+        working-directory: ansible
+        run: python3 tests/test_security_and_locking.py
+
+      - name: Secret pattern scan on Ansible directory
+        run: |
+          if grep -rnE '(ghp_|gho_|github_pat_|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|TELEGRAM_BOT_TOKEN=[0-9]+:)' ansible/; then
+            echo "::error::Potential secret detected in ansible/"
+            exit 1
+          fi
+
+  ansible-check-and-configure:
+    name: Fresh check-mode, configure idempotency, drift, and safety rejections
+    runs-on: ubuntu-latest
+    needs: [ansible-lint-and-syntax]
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: ansible/requirements.txt
+
+      - name: Install pinned Ansible tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ansible/requirements.txt
+
+      - name: Verify unsafe roots and project names are rejected
+        working-directory: ansible
+        run: |
+          set -euo pipefail
+          for pair in \
+            "/opt/infrapulse infrapulse" \
+            "/opt/infrapulse-staging infrapulse-staging" \
+            "/tmp/arbitrary infrapulse-ansible-ci" \
+            "/opt/infrapulse-ansible/../escape infrapulse-ansible"; do
+            root="${pair%% *}"
+            proj="${pair##* }"
+            if ansible-playbook -i inventories/local/hosts.yml playbooks/configure.yml \
+              -e "infrapulse_deploy_root=${root}" \
+              -e "infrapulse_compose_project=${proj}" \
+              -e vault_infrapulse_postgres_password=ci_fictional_test_password >/dev/null 2>&1; then
+              echo "::error::Unsafe pair ${pair} was unexpectedly accepted"
+              exit 1
+            fi
+          done
+
+      - name: Run fresh-host check mode on configure.yml
+        working-directory: ansible
+        run: |
+          ansible-playbook -i inventories/local/hosts.yml playbooks/configure.yml --check --diff \
+            -e infrapulse_deploy_root=/tmp/infrapulse-ansible-ci \
+            -e infrapulse_compose_project=infrapulse-ansible-ci \
+            -e vault_infrapulse_postgres_password=ci_fictional_test_password
+          test ! -e /tmp/infrapulse-ansible-ci
+
+      - name: Run first configure.yml execution and validate Compose safety
+        working-directory: ansible
+        run: |
+          ansible-playbook -i inventories/local/hosts.yml playbooks/configure.yml \
+            -e infrapulse_deploy_root=/tmp/infrapulse-ansible-ci \
+            -e infrapulse_compose_project=infrapulse-ansible-ci \
+            -e vault_infrapulse_postgres_password=ci_fictional_test_password
+
+      - name: Run second configure.yml execution and assert idempotency
+        working-directory: ansible
+        run: |
+          set -euo pipefail
+          ansible-playbook -i inventories/local/hosts.yml playbooks/configure.yml \
+            -e infrapulse_deploy_root=/tmp/infrapulse-ansible-ci \
+            -e infrapulse_compose_project=infrapulse-ansible-ci \
+            -e vault_infrapulse_postgres_password=ci_fictional_test_password | tee /tmp/ansible-run2.log
+          grep -Eq 'changed=0\s+unreachable=0\s+failed=0' /tmp/ansible-run2.log
+
+      - name: Verify configuration drift restoration
+        working-directory: ansible
+        run: |
+          set -euo pipefail
+          ORIG_SHA="$(sha256sum /tmp/infrapulse-ansible-ci/compose.deploy.yml | awk '{print $1}')"
+          printf '\n# ci-drift-test\n' >> /tmp/infrapulse-ansible-ci/compose.deploy.yml
+          ansible-playbook -i inventories/local/hosts.yml playbooks/configure.yml \
+            -e infrapulse_deploy_root=/tmp/infrapulse-ansible-ci \
+            -e infrapulse_compose_project=infrapulse-ansible-ci \
+            -e vault_infrapulse_postgres_password=ci_fictional_test_password | tee /tmp/ansible-drift.log
+          grep -Eq 'changed=1\s+unreachable=0\s+failed=0' /tmp/ansible-drift.log
+          test "$(sha256sum /tmp/infrapulse-ansible-ci/compose.deploy.yml | awk '{print $1}')" = "${ORIG_SHA}"
+
+      - name: Clean up disposable CI configuration directory
+        if: always()
+        run: rm -rf /tmp/infrapulse-ansible-ci /tmp/ansible-run2.log /tmp/ansible-drift.log
+
+  ansible-deploy-integration:
+    name: Isolated Release C deployment integration
+    runs-on: ubuntu-latest
+    needs: [ansible-check-and-configure]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: ansible/requirements.txt
+
+      - name: Install pinned Ansible tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ansible/requirements.txt
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Run bootstrap, configure, Release C deploy, and validate
+        working-directory: ansible
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ansible-playbook -i inventories/local/hosts.yml playbooks/site.yml \
+            -e infrapulse_deploy_root=/tmp/infrapulse-ansible-ci \
+            -e infrapulse_compose_project=infrapulse-ansible-ci \
+            -e vault_infrapulse_postgres_password=ci_fictional_test_password \
+            -e infrapulse_deploy_enabled=true \
+            -e infrapulse_release_digest=sha256:e43139aaa06323bf8427b0255b28e9720aff032fc55ebfa1f3b3c2ac361e60d3 \
+            -e infrapulse_release_commit=2a19d3619741e8db7580b885556abe738a36267b
+
+      - name: Verify second site.yml run idempotency and runtime invariants
+        working-directory: ansible
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFRAPULSE_DIGEST: sha256:e43139aaa06323bf8427b0255b28e9720aff032fc55ebfa1f3b3c2ac361e60d3
+        run: |
+          set -euo pipefail
+          COMPOSE_ARGS=(--project-name infrapulse-ansible-ci --env-file /tmp/infrapulse-ansible-ci/.env -f /tmp/infrapulse-ansible-ci/compose.yml -f /tmp/infrapulse-ansible-ci/compose.deploy.yml)
+          PRE_CIDS="$(docker compose "${COMPOSE_ARGS[@]}" ps -q | sort)"
+          PRE_BACKUPS="$(find /tmp/infrapulse-ansible-ci/backups -maxdepth 1 -name '*.dump' | wc -l)"
+          PRE_STATE="$(sha256sum /tmp/infrapulse-ansible-ci/state/release.json | awk '{print $1}')"
+          PRE_CFG="$(sha256sum /tmp/infrapulse-ansible-ci/compose.yml /tmp/infrapulse-ansible-ci/compose.deploy.yml /tmp/infrapulse-ansible-ci/.env | sha256sum | awk '{print $1}')"
+          PRE_REV="$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres psql -U infrapulse -d infrapulse -tAc 'SELECT version_num FROM alembic_version')"
+
+          ansible-playbook -i inventories/local/hosts.yml playbooks/site.yml \
+            -e infrapulse_deploy_root=/tmp/infrapulse-ansible-ci \
+            -e infrapulse_compose_project=infrapulse-ansible-ci \
+            -e vault_infrapulse_postgres_password=ci_fictional_test_password \
+            -e infrapulse_deploy_enabled=true \
+            -e infrapulse_release_digest=sha256:e43139aaa06323bf8427b0255b28e9720aff032fc55ebfa1f3b3c2ac361e60d3 \
+            -e infrapulse_release_commit=2a19d3619741e8db7580b885556abe738a36267b | tee /tmp/ansible-site-run2.log
+          grep -Eq 'changed=0\s+unreachable=0\s+failed=0' /tmp/ansible-site-run2.log
+
+          test "$(docker compose "${COMPOSE_ARGS[@]}" ps -q | sort)" = "${PRE_CIDS}"
+          test "$(find /tmp/infrapulse-ansible-ci/backups -maxdepth 1 -name '*.dump' | wc -l)" = "${PRE_BACKUPS}"
+          test "$(sha256sum /tmp/infrapulse-ansible-ci/state/release.json | awk '{print $1}')" = "${PRE_STATE}"
+          test "$(sha256sum /tmp/infrapulse-ansible-ci/compose.yml /tmp/infrapulse-ansible-ci/compose.deploy.yml /tmp/infrapulse-ansible-ci/.env | sha256sum | awk '{print $1}')" = "${PRE_CFG}"
+          test "$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres psql -U infrapulse -d infrapulse -tAc 'SELECT version_num FROM alembic_version')" = "${PRE_REV}"
+
+      - name: Clean up disposable CI containers and directory
+        if: always()
+        env:
+          INFRAPULSE_DIGEST: sha256:e43139aaa06323bf8427b0255b28e9720aff032fc55ebfa1f3b3c2ac361e60d3
+        run: |
+          if [ -f /tmp/infrapulse-ansible-ci/compose.yml ] && [ -f /tmp/infrapulse-ansible-ci/.env ]; then
+            docker compose --project-name infrapulse-ansible-ci \
+              --env-file /tmp/infrapulse-ansible-ci/.env \
+              -f /tmp/infrapulse-ansible-ci/compose.yml \
+              -f /tmp/infrapulse-ansible-ci/compose.deploy.yml \
+              down -v --remove-orphans || true
+          fi
+          rm -rf /tmp/infrapulse-ansible-ci /tmp/ansible-site-run2.log

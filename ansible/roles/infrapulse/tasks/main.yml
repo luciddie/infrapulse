@@ -1,0 +1,14 @@
+---
+- name: Configure isolated InfraPulse environment
+  ansible.builtin.include_tasks: configure.yml
+  when: (infrapulse_role_action | default('configure')) in ['configure', 'all']
+
+- name: Deploy verified InfraPulse release
+  ansible.builtin.include_tasks: deploy.yml
+  when:
+    - (infrapulse_role_action | default('configure')) in ['deploy', 'all']
+    - infrapulse_deploy_enabled | default(false) | bool
+
+- name: Validate InfraPulse runtime and monitoring
+  ansible.builtin.include_tasks: validate.yml
+  when: (infrapulse_role_action | default('configure')) in ['validate', 'all']

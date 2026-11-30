@@ -1,0 +1,156 @@
+---
+- name: Run shared environment isolation and symlink safety preflight
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Require explicit opt-in and valid immutable release identifiers
+  ansible.builtin.assert:
+    that:
+      - infrapulse_deploy_enabled | default(false) | bool
+      - infrapulse_release_digest is match('^sha256:[0-9a-f]{64}$')
+      - infrapulse_release_commit is match('^[0-9a-f]{40}$')
+    fail_msg: >-
+      Deployment requires infrapulse_deploy_enabled=true, valid infrapulse_release_digest (sha256:64-hex),
+      and valid infrapulse_release_commit (40-hex).
+
+- name: Check for unresolved interrupted configuration publication
+  ansible.builtin.stat:
+    path: "{{ infrapulse_deploy_root }}/state/config_publication.pending"
+    follow: false
+  register: infrapulse_pending_cfg_stat
+  check_mode: false
+
+- name: Block deployment while configuration publication is unresolved
+  ansible.builtin.assert:
+    that:
+      - not (infrapulse_pending_cfg_stat.stat.exists | default(false))
+    fail_msg: >-
+      Unresolved interrupted configuration publication detected ({{ infrapulse_deploy_root }}/state/config_publication.pending).
+      Re-run Ansible configure.yml to complete validation and clear the pending marker before deploying.
+
+- name: Skip deployment execution in Ansible check mode
+  ansible.builtin.debug:
+    msg: >-
+      Check mode active: skipping deploy.sh execution, backups, migrations, and container changes for
+      {{ infrapulse_compose_expected_repo }}@{{ infrapulse_release_digest }}.
+  when: ansible_check_mode
+
+- name: Validate live Compose configuration for requested release digest
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ infrapulse_repo_root }}/ansible/tests/validate_compose.py"
+      - --upstream-compose
+      - "{{ infrapulse_repo_root }}/compose.yml"
+      - --deploy-root
+      - "{{ infrapulse_deploy_root }}"
+      - --project-name
+      - "{{ infrapulse_compose_project }}"
+      - --digest
+      - "{{ infrapulse_release_digest }}"
+      - --port-app
+      - "{{ infrapulse_port_app | string }}"
+      - --port-postgres
+      - "{{ infrapulse_port_postgres | string }}"
+      - --port-prometheus
+      - "{{ infrapulse_port_prometheus | string }}"
+      - --port-grafana
+      - "{{ infrapulse_port_grafana | string }}"
+      - --port-alertmanager
+      - "{{ infrapulse_port_alertmanager | string }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Verify target loopback ports are free if environment is not yet running
+  when: not ansible_check_mode
+  block:
+    - name: Check existing containers for this Compose project
+      ansible.builtin.command:
+        argv:
+          - env
+          - -u
+          - POSTGRES_PASSWORD
+          - -u
+          - MONITORING_ENABLED
+          - -u
+          - TELEGRAM_ENABLED
+          - -u
+          - TELEGRAM_BOT_TOKEN
+          - -u
+          - TELEGRAM_CHAT_ID
+          - -u
+          - COMPOSE_FILE
+          - -u
+          - COMPOSE_PROFILES
+          - docker
+          - compose
+          - --project-name
+          - "{{ infrapulse_compose_project }}"
+          - --env-file
+          - "{{ infrapulse_deploy_root }}/.env"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.yml"
+          - -f
+          - "{{ infrapulse_deploy_root }}/compose.deploy.yml"
+          - ps
+          - -q
+      register: infrapulse_existing_cids
+      changed_when: false
+      environment:
+        INFRAPULSE_DIGEST: "{{ infrapulse_release_digest }}"
+
+    - name: Check loopback port availability when starting from stopped state
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ item }}"
+        state: stopped
+        timeout: 1
+      loop:
+        - "{{ infrapulse_port_app }}"
+        - "{{ infrapulse_port_postgres }}"
+        - "{{ infrapulse_port_prometheus }}"
+        - "{{ infrapulse_port_grafana }}"
+        - "{{ infrapulse_port_alertmanager }}"
+      when: infrapulse_existing_cids.stdout | trim == ''
+
+- name: Execute Stage 13/14 deployment engine with sanitized environment
+  ansible.builtin.command:
+    argv:
+      - env
+      - -u
+      - POSTGRES_PASSWORD
+      - -u
+      - MONITORING_ENABLED
+      - -u
+      - MONITORING_INTERVAL
+      - -u
+      - MONITORING_WORKERS
+      - -u
+      - INCIDENT_FAILURE_THRESHOLD
+      - -u
+      - SERVICE_INCIDENT_FAILURE_THRESHOLD
+      - -u
+      - TELEGRAM_ENABLED
+      - -u
+      - TELEGRAM_BOT_TOKEN
+      - -u
+      - TELEGRAM_CHAT_ID
+      - -u
+      - COMPOSE_FILE
+      - -u
+      - COMPOSE_PROFILES
+      - "{{ infrapulse_deploy_root }}/scripts/deploy/deploy.sh"
+      - --digest
+      - "{{ infrapulse_release_digest }}"
+      - --commit
+      - "{{ infrapulse_release_commit }}"
+  environment:
+    DEPLOY_ROOT: "{{ infrapulse_deploy_root }}"
+    COMPOSE_PROJECT_NAME: "{{ infrapulse_compose_project }}"
+    COMPOSE_BASE: "{{ infrapulse_deploy_root }}/compose.yml"
+    COMPOSE_DEPLOY: "{{ infrapulse_deploy_root }}/compose.deploy.yml"
+    ENV_FILE: "{{ infrapulse_deploy_root }}/.env"
+    MIN_FREE_KB: "{{ infrapulse_min_free_kb | string }}"
+    TELEGRAM_FORCE_DISABLE: "true"
+  register: infrapulse_deploy_cmd
+  changed_when: "'No-op.' not in infrapulse_deploy_cmd.stdout"
+  when: not ansible_check_mode

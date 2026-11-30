@@ -1,0 +1,195 @@
+---
+- name: Run shared environment isolation and symlink safety preflight
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Validate explicitly supplied staging database credential format
+  ansible.builtin.assert:
+    that:
+      - vault_infrapulse_postgres_password is defined
+      - vault_infrapulse_postgres_password | string | length >= 12
+      - vault_infrapulse_postgres_password != 'CHANGE_ME'
+      - vault_infrapulse_postgres_password is match('^[A-Za-z0-9_@%+=:,.-]+$')
+    fail_msg: >-
+      Provide vault_infrapulse_postgres_password via Ansible Vault
+      (min 12 chars, safe dotenv charset [A-Za-z0-9_@%+=:,.-], no quotes/newlines/$).
+  no_log: true
+
+- name: Ensure deployment root directory exists with restricted permissions
+  ansible.builtin.file:
+    path: "{{ infrapulse_deploy_root }}"
+    state: directory
+    owner: "{{ infrapulse_owner }}"
+    group: "{{ infrapulse_group }}"
+    mode: "0750"
+  become: "{{ not (infrapulse_preflight_root_stat.stat.exists | default(false)) }}"
+
+- name: Create restricted deployment runtime directories
+  ansible.builtin.file:
+    path: "{{ infrapulse_deploy_root }}/{{ item }}"
+    state: directory
+    owner: "{{ infrapulse_owner }}"
+    group: "{{ infrapulse_group }}"
+    mode: "0700"
+  loop:
+    - state
+    - backups
+    - locks
+
+- name: Create deployment support directories
+  ansible.builtin.file:
+    path: "{{ infrapulse_deploy_root }}/{{ item.path }}"
+    state: directory
+    owner: "{{ infrapulse_owner }}"
+    group: "{{ infrapulse_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - path: logs
+      mode: "0750"
+    - path: scripts
+      mode: "0755"
+    - path: scripts/deploy
+      mode: "0755"
+    - path: monitoring
+      mode: "0755"
+
+- name: Check-mode preview of managed files without mutating live files or locks
+  when: ansible_check_mode
+  block:
+    - name: Check-mode preview of Stage 13/14 deployment engine scripts
+      ansible.builtin.copy:
+        src: "{{ infrapulse_repo_root }}/scripts/deploy/{{ item }}"
+        dest: "{{ infrapulse_deploy_root }}/scripts/deploy/{{ item }}"
+        owner: "{{ infrapulse_owner }}"
+        group: "{{ infrapulse_group }}"
+        mode: "0755"
+      loop:
+        - lib.sh
+        - deploy.sh
+        - rollback.sh
+
+    - name: Check-mode preview of registry-only Compose deployment override
+      ansible.builtin.copy:
+        src: "{{ infrapulse_repo_root }}/compose.deploy.yml"
+        dest: "{{ infrapulse_deploy_root }}/compose.deploy.yml"
+        owner: "{{ infrapulse_owner }}"
+        group: "{{ infrapulse_group }}"
+        mode: "0644"
+
+    - name: Check-mode preview of monitoring configuration files
+      ansible.builtin.copy:
+        src: "{{ infrapulse_repo_root }}/monitoring/"
+        dest: "{{ infrapulse_deploy_root }}/monitoring/"
+        owner: "{{ infrapulse_owner }}"
+        group: "{{ infrapulse_group }}"
+        mode: preserve
+
+    - name: Check-mode preview of isolated .env configuration
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ infrapulse_deploy_root }}/.env"
+        owner: "{{ infrapulse_owner }}"
+        group: "{{ infrapulse_group }}"
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    - name: Check-mode preview of isolated Compose base configuration
+      ansible.builtin.template:
+        src: compose.ansible.yml.j2
+        dest: "{{ infrapulse_deploy_root }}/compose.yml"
+        owner: "{{ infrapulse_owner }}"
+        group: "{{ infrapulse_group }}"
+        mode: "0644"
+
+- name: Stage and publish configuration while continuously holding deploy.lock
+  when: not ansible_check_mode
+  block:
+    - name: Create private staging directory for configuration validation
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: infrapulse-cfg-
+      register: infrapulse_cfg_stage
+      changed_when: false
+
+    - name: Enforce 0700 permissions on temporary staging directory
+      ansible.builtin.file:
+        path: "{{ infrapulse_cfg_stage.path }}"
+        state: directory
+        mode: "0700"
+      changed_when: false
+
+    - name: Create staged script subdirectory
+      ansible.builtin.file:
+        path: "{{ infrapulse_cfg_stage.path }}/scripts/deploy"
+        state: directory
+        mode: "0755"
+      changed_when: false
+
+    - name: Stage deployment engine scripts
+      ansible.builtin.copy:
+        src: "{{ infrapulse_repo_root }}/scripts/deploy/{{ item }}"
+        dest: "{{ infrapulse_cfg_stage.path }}/scripts/deploy/{{ item }}"
+        mode: "0755"
+      loop:
+        - lib.sh
+        - deploy.sh
+        - rollback.sh
+      changed_when: false
+
+    - name: Stage registry-only Compose deployment override
+      ansible.builtin.copy:
+        src: "{{ infrapulse_repo_root }}/compose.deploy.yml"
+        dest: "{{ infrapulse_cfg_stage.path }}/compose.deploy.yml"
+        mode: "0644"
+      changed_when: false
+
+    - name: Stage monitoring configuration files
+      ansible.builtin.copy:
+        src: "{{ infrapulse_repo_root }}/monitoring/"
+        dest: "{{ infrapulse_cfg_stage.path }}/monitoring/"
+        mode: preserve
+      changed_when: false
+
+    - name: Stage isolated .env configuration without logging secrets
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ infrapulse_cfg_stage.path }}/.env"
+        mode: "0600"
+      no_log: true
+      diff: false
+      changed_when: false
+
+    - name: Stage isolated Compose base configuration
+      ansible.builtin.template:
+        src: compose.ansible.yml.j2
+        dest: "{{ infrapulse_cfg_stage.path }}/compose.yml"
+        mode: "0644"
+      changed_when: false
+
+    - name: Validate staged Compose config and publish changed files under deploy.lock
+      ansible.builtin.script:
+        cmd: >-
+          {{ role_path }}/files/publish_config.py
+          --staging-dir {{ infrapulse_cfg_stage.path }}
+          --deploy-root {{ infrapulse_deploy_root }}
+          --upstream-compose {{ infrapulse_repo_root }}/compose.yml
+          --validator-script {{ infrapulse_repo_root }}/ansible/tests/validate_compose.py
+          --project-name {{ infrapulse_compose_project }}
+          --port-app {{ infrapulse_port_app }}
+          --port-postgres {{ infrapulse_port_postgres }}
+          --port-prometheus {{ infrapulse_port_prometheus }}
+          --port-grafana {{ infrapulse_port_grafana }}
+          --port-alertmanager {{ infrapulse_port_alertmanager }}
+      args:
+        executable: "{{ ansible_playbook_python }}"
+      register: infrapulse_publish_res
+      changed_when: (infrapulse_publish_res.stdout | from_json).changed | bool
+  always:
+    - name: Remove temporary secret-bearing staging directory
+      ansible.builtin.file:
+        path: "{{ infrapulse_cfg_stage.path }}"
+        state: absent
+      when:
+        - infrapulse_cfg_stage is defined
+        - infrapulse_cfg_stage.path is defined
+      changed_when: false

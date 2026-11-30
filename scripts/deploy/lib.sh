@@ -57,6 +57,10 @@ acquire_deploy_lock() {
         log_error "Another deployment or rollback holds lock ${LOCK_FILE}."
         exit 1
     fi
+    if [[ -f "${STATE_DIR}/config_publication.pending" ]]; then
+        log_error "Unresolved interrupted configuration publication (${STATE_DIR}/config_publication.pending). Re-run Ansible configure.yml to recover."
+        exit 1
+    fi
 }
 
 validate_digest_format() {

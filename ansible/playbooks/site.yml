@@ -1,0 +1,22 @@
+---
+- name: Stage 15 — Bootstrap host prerequisites
+  ansible.builtin.import_playbook: bootstrap.yml
+  tags:
+    - bootstrap
+
+- name: Stage 15 — Configure isolated InfraPulse environment
+  ansible.builtin.import_playbook: configure.yml
+  tags:
+    - configure
+
+- name: Stage 15 — Deploy verified release when explicitly opted in
+  ansible.builtin.import_playbook: deploy.yml
+  when: infrapulse_deploy_enabled | default(false) | bool
+  tags:
+    - deploy
+
+- name: Stage 15 — Validate live deployment when opted in
+  ansible.builtin.import_playbook: validate.yml
+  when: infrapulse_deploy_enabled | default(false) | bool
+  tags:
+    - validate
