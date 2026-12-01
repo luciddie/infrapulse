@@ -130,6 +130,24 @@ jobs:
           bash k8s/scripts/deploy_staged.sh "${CI_KUBECONFIG}" "kind-${CI_CLUSTER}" "infrapulse:k8s-ci-test"
           bash k8s/scripts/verify_k8s_stack.sh "${CI_KUBECONFIG}" "kind-${CI_CLUSTER}" "infrapulse:k8s-ci-test"
 
+      - name: Verify protected Kubernetes runtime
+        env:
+          CI_CLUSTER: infrapulse-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          CI_KUBECONFIG: /tmp/ci-kubeconfig.yaml
+        run: |
+          set -euo pipefail
+          k=(kubectl --kubeconfig "${CI_KUBECONFIG}" --context "kind-${CI_CLUSTER}" -n infrapulse)
+          [[ "${CI_CLUSTER}" == infrapulse-ci-"${GITHUB_RUN_ID}"-"${GITHUB_RUN_ATTEMPT}" ]]
+          keyfile="$(mktemp)"
+          chmod 600 "$keyfile"
+          trap 'rm -f "$keyfile"' EXIT
+          python3 -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$keyfile"
+          "${k[@]}" create secret generic infrapulse-api-key --from-file=API_KEY="$keyfile"
+          helm upgrade infrapulse charts/infrapulse --kubeconfig "${CI_KUBECONFIG}" --kube-context "kind-${CI_CLUSTER}" --namespace infrapulse --reuse-values --set app.security.apiAuthEnabled=true --set app.security.networkPolicyEnabled=true --set-string app.security.allowedNetworks=127.0.0.1/32 --wait --timeout 120s
+          "${k[@]}" rollout status deployment/infrapulse-app --timeout=120s
+          "${k[@]}" exec -i deployment/infrapulse-app -- python - < scripts/integration/security_e2e.py
+          echo PROTECTED_KUBERNETES_OK
+
       - name: Safely destroy CI Kind cluster
         if: always() && steps.create-cluster.outputs.created == 'true'
         env:

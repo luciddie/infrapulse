@@ -1,3 +1,4 @@
+from app import __version__
 from prometheus_client import Counter, Gauge, Histogram
 
 
@@ -7,7 +8,7 @@ APP_INFO = Gauge(
     ["version"]
 )
 
-APP_INFO.labels(version="0.1.0").set(1)
+APP_INFO.labels(version=__version__).set(1)
 
 
 CHECKS_TOTAL = Counter(
