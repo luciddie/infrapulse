@@ -8,9 +8,11 @@ Minimal local profile components:
 - **Namespace:** `infrapulse` enforcing Pod Security Standards (`restricted`, pinned to `v1.36`).
 - **PostgreSQL (`StatefulSet/postgres`):** `1` replica (`postgres:17-alpine@sha256:e80acae3f1109e8e4533618b594918936f2858c63afc7204c4773148a673add8`), headless Service `postgres:5432`, dedicated PVC (`1Gi`), `PGDATA=/var/lib/postgresql/data/pgdata`.
 - **Alembic Migration (`Job/infrapulse-migrate-*`):** Explicit release-specific Job running `alembic upgrade head` with the target app image before app rollout.
-- **InfraPulse API (`Deployment/infrapulse-app`):** `1` replica (`ghcr.io/luciddie/infrapulse@sha256:fbc05206d3b9229f78c68290385b15e889cdb9b384599a8a2596c3f8216a7c05`), `ClusterIP` Service `infrapulse-app:8000`, monitoring and Telegram disabled by default.
+- **InfraPulse API (`Deployment/infrapulse-app`):** `1` replica (`ghcr.io/luciddie/infrapulse@sha256:da05c852dd3a499c4fd4312eaa733cdcf78a572f7fdeacd71816490c34777783`), `ClusterIP` Service `infrapulse-app:8000`, monitoring and Telegram disabled by default.
 
 Prometheus, Grafana, Alertmanager, and Metrics Server are **disabled** in the minimal local profile to stay safely within the `3.6 GiB` WSL2 memory ceiling alongside the existing development Docker stack.
+
+The chart now defaults to the attested 1.0.0 image built from main commit 1b75f193adda48ec910e5964eef6053726be8667. The existing local Stage 17 cluster was not upgraded. Protected runtime checks passed in isolated CI using a CI-built image of the release source. See [CI/CD evidence](ci-cd.md).
 
 ## 2. Kind, `kubectl`, and Helm
 
@@ -95,6 +97,6 @@ Never delete the shared `kind` Docker network manually.
 
 ## 12. Local integration evidence and recovery limitations
 
-On 2026-12-01 the six-part resilience suite completed with exit code 0 in approximately 122 seconds. Application and PostgreSQL Pods were replaced, the PVC/PV and Alembic revision e47d2457841d were retained, and the fictional record 192.0.2.17 (ID 1) remained accessible. During database outage, readiness returned 503, liveness returned 200, ready Service endpoints became empty, and app restart count remained zero. Helm revision 6 introduced an invalid database host; rollback to revision 5 created deployed revision 7. These are local lab results, not production HA guarantees. CI integration is pending.
+On 2026-12-01 the six-part resilience suite completed with exit code 0 in approximately 122 seconds. Application and PostgreSQL Pods were replaced, the PVC/PV and Alembic revision e47d2457841d were retained, and the fictional record 192.0.2.17 (ID 1) remained accessible. During database outage, readiness returned 503, liveness returned 200, ready Service endpoints became empty, and app restart count remained zero. Helm revision 6 introduced an invalid database host; rollback to revision 5 created deployed revision 7. These are local lab results, not production HA guarantees. CI integration subsequently passed; the local evidence above used the earlier Stage 17 image.
 
 The test and deployment scripts share a single-operator local flock. The verification script attempts PostgreSQL and Helm recovery on EXIT, INT and TERM; SIGKILL, host failure or loss of API connectivity can prevent recovery. Inspect the dedicated cluster and restore the known lab configuration manually if interrupted. Do not run these tests against production.
