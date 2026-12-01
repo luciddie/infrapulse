@@ -3,6 +3,7 @@ from threading import Lock
 from uuid import UUID, uuid4
 
 from app.database import SessionLocal
+from app.security import enforce_network_policy
 from app.services.scanner import scan_network
 from app.repositories import scans
 
@@ -21,6 +22,7 @@ class ScanManager:
         self.active_scan_id = None
 
     def start_scan(self, **params) -> str:
+        enforce_network_policy(params["cidr"])
         with self.lock:
             if self.active_scan_id is not None:
                 raise ScanConflictError(
@@ -68,6 +70,7 @@ class ScanManager:
                     db, scan_id
                 )
 
+            enforce_network_policy(params["cidr"])
             results = scan_network(**params)
 
             with SessionLocal.begin() as db:

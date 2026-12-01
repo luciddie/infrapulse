@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app.models.scan import ScanRequest
+from app.security import enforce_network_policy, NetworkPolicyError
 from app.services.interfaces import get_interfaces
 from app.services.scanner import get_network_hosts, select_interface
 from app.services.scan_manager import ScanConflictError, scan_manager
@@ -32,6 +33,7 @@ def interfaces():
 def start_scan(request: ScanRequest):
 
     try:
+        enforce_network_policy(request.network)
         hosts = get_network_hosts(request.network)
 
         if len(hosts) > 254 and not request.allow_large_scan:
@@ -49,6 +51,9 @@ def start_scan(request: ScanRequest):
             workers=request.workers,
             allow_large_scan=request.allow_large_scan
         )
+
+    except NetworkPolicyError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
 
     except ValueError as error:
         raise HTTPException(

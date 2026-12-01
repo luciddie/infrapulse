@@ -76,6 +76,9 @@ def scan_network(
     allow_large_scan: bool = False
 ) -> list[dict]:
 
+    from app.security import enforce_network_policy
+
+    enforce_network_policy(cidr)
     hosts = get_network_hosts(cidr)
 
     if not 1 <= workers <= 16:
@@ -188,7 +191,9 @@ def main():
         results = scan_network(
             args.network,
             interface_ip=args.interface_ip,
-            resolve_dns=args.resolve_dns
+            resolve_dns=args.resolve_dns,
+            workers=args.workers,
+            allow_large_scan=args.allow_large_scan
         )
     except (ValueError, NotImplementedError) as error:
         parser.error(str(error))

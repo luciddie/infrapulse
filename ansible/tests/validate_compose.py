@@ -14,9 +14,13 @@ import yaml
 
 EXPECTED_SERVICES = {"postgres", "migrate", "app", "prometheus", "grafana", "alertmanager"}
 EXPECTED_VOLUMES = {"postgres_data", "prometheus_data", "grafana_data", "alertmanager_data"}
-SENSITIVE_ENV_PREFIXES = ("POSTGRES_PASSWORD", "TELEGRAM_", "DEPLOY_TELEGRAM_")
+SENSITIVE_ENV_PREFIXES = ("POSTGRES_PASSWORD", "API_KEY", "TELEGRAM_", "DEPLOY_TELEGRAM_")
 STRIPPED_INHERITED_VARS = {
     "POSTGRES_PASSWORD",
+    "API_AUTH_ENABLED",
+    "API_KEY",
+    "NETWORK_POLICY_ENABLED",
+    "ALLOWED_NETWORKS",
     "MONITORING_ENABLED",
     "MONITORING_INTERVAL",
     "MONITORING_WORKERS",
@@ -255,6 +259,13 @@ def check_effective_config(args: argparse.Namespace) -> None:
             raise SystemExit(f"Service {name} bind mounts {actual_binds} != expected {exp_binds}")
 
     app_env = svcs["app"].get("environment", {})
+    for flag in ("API_AUTH_ENABLED", "NETWORK_POLICY_ENABLED"):
+        if str(app_env.get(flag, "")).lower() != "false":
+            raise SystemExit(f"{flag} must be false in the isolated Ansible lab")
+    for secret in ("API_KEY", "ALLOWED_NETWORKS"):
+        if app_env.get(secret, ""):
+            raise SystemExit(f"{secret} must be empty in the isolated Ansible lab")
+
     if str(app_env.get("TELEGRAM_ENABLED", "")).lower() != "false":
         raise SystemExit("TELEGRAM_ENABLED must be false")
     if str(app_env.get("TELEGRAM_BOT_TOKEN", "")) != "" or str(app_env.get("TELEGRAM_CHAT_ID", "")) != "":

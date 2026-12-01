@@ -61,6 +61,19 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.existingSecret }}
                   key: POSTGRES_PASSWORD
+            - name: API_AUTH_ENABLED
+              value: {{ .Values.app.security.apiAuthEnabled | quote }}
+            {{- if .Values.app.security.apiAuthEnabled }}
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.app.security.apiKeySecretName | quote }}
+                  key: API_KEY
+            {{- end }}
+            - name: NETWORK_POLICY_ENABLED
+              value: {{ .Values.app.security.networkPolicyEnabled | quote }}
+            - name: ALLOWED_NETWORKS
+              value: {{ .Values.app.security.allowedNetworks | quote }}
           startupProbe:
             httpGet:
               path: /health

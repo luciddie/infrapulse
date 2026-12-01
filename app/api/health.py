@@ -1,3 +1,4 @@
+from app.security import NetworkPolicyError
 from fastapi import (
     APIRouter,
     Depends,
@@ -27,6 +28,8 @@ def run_health_check(device_id: int):
     try:
         return check_device(device_id)
 
+    except NetworkPolicyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=404,

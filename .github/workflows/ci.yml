@@ -283,6 +283,9 @@ jobs:
         shell: pwsh
         run: ./scripts/integration/compose_e2e.ps1
 
+      - name: Run protected Compose security test
+        run: bash scripts/integration/security_e2e.sh
+
       - name: Run Compose reliability test
         shell: pwsh
         run: ./scripts/integration/reliability_test.ps1

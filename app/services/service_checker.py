@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 
 from app.database import SessionLocal
+from app.security import enforce_network_policy
 from app.models.device import Device
 from app.models.service import Service
 
@@ -57,6 +58,8 @@ def check_service(service_id: int) -> dict:
         url = service.url
         timeout = service.timeout_seconds
         expected_status = service.expected_status
+
+    enforce_network_policy(ip_address)
 
     target = ip_address
 

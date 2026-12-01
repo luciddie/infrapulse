@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import SecretStr
+from pydantic import SecretStr, Field, model_validator
+from ipaddress import IPv4Network
 from sqlalchemy.engine import URL
 
 
@@ -7,21 +8,41 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        extra="ignore"
+        extra="ignore",
+        hide_input_in_errors=True
     )
 
     postgres_password: SecretStr
 
     db_host: str = "127.0.0.1"
-    db_port: int = 5432
+    db_port: int = Field(default=5432, ge=1, le=65535)
     db_name: str = "infrapulse"
     db_user: str = "infrapulse"
 
+    api_auth_enabled: bool = False
+    api_key: SecretStr | None = None
+    network_policy_enabled: bool = False
+    allowed_networks: str = ""
+
+    @model_validator(mode="after")
+    def validate_security(self):
+        if self.api_auth_enabled:
+            key = self.api_key.get_secret_value() if self.api_key else ""
+            if len(key) < 32 or not key.isascii() or any(c.isspace() for c in key):
+                raise ValueError("API authentication requires a valid key of at least 32 characters")
+        try:
+            networks = [IPv4Network(item.strip(), strict=True) for item in self.allowed_networks.split(",") if item.strip()]
+        except ValueError:
+            raise ValueError("ALLOWED_NETWORKS must contain valid IPv4 CIDRs") from None
+        if self.network_policy_enabled and not networks:
+            raise ValueError("Network policy requires at least one allowed CIDR")
+        return self
+
     monitoring_enabled: bool = False
-    monitoring_interval: int = 60
-    monitoring_workers: int = 4
-    incident_failure_threshold: int = 3
-    service_incident_failure_threshold: int = 3
+    monitoring_interval: int = Field(default=60, ge=1)
+    monitoring_workers: int = Field(default=4, ge=1, le=16)
+    incident_failure_threshold: int = Field(default=3, ge=1)
+    service_incident_failure_threshold: int = Field(default=3, ge=1)
     telegram_enabled: bool = False
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
