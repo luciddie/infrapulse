@@ -1,3 +1,4 @@
+from app import __version__
 from fastapi import FastAPI, HTTPException, Depends
 from app.api.network import router as network_router
 from app.api.devices import router as devices_router
@@ -30,7 +31,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="InfraPulse",
-    version="0.1.0",
+    version=__version__,
     lifespan=lifespan
 )
 
@@ -47,7 +48,7 @@ app.include_router(metrics_router)
 def root():
     return {
         "name": "InfraPulse",
-        "version": "0.1.0",
+        "version": __version__,
         "status": "running"
     }
 
