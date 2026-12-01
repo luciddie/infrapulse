@@ -32,7 +32,7 @@ jobs:
         run: |
           docker run --rm -v "${GITHUB_WORKSPACE}:/repo:ro" -w /repo \
             rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
-            -no-color .github/workflows/deploy.yml .github/workflows/deploy-validation.yml .github/workflows/ci.yml .github/workflows/ansible-validation.yml .github/workflows/terraform-validation.yml
+            -no-color .github/workflows/deploy.yml .github/workflows/deploy-validation.yml .github/workflows/ci.yml .github/workflows/ansible-validation.yml .github/workflows/terraform-validation.yml .github/workflows/kubernetes-validation.yml
 
       - name: Validate deployment scripts with ShellCheck
         run: |
@@ -40,7 +40,9 @@ jobs:
             koalaman/shellcheck@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb \
             -x scripts/deploy/lib.sh scripts/deploy/deploy.sh scripts/deploy/rollback.sh \
             scripts/deploy/tests/unit_test.sh scripts/deploy/tests/integration_test.sh \
-            terraform/tests/install_terraform.sh
+            terraform/tests/install_terraform.sh \
+            k8s/tests/install_k8s_tools.sh k8s/scripts/verify_release.sh \
+            k8s/scripts/deploy_staged.sh k8s/scripts/verify_k8s_stack.sh
 
       - name: Validate Bash syntax
         run: |
@@ -49,7 +51,11 @@ jobs:
             scripts/deploy/deploy.sh \
             scripts/deploy/rollback.sh \
             scripts/deploy/tests/unit_test.sh \
-            scripts/deploy/tests/integration_test.sh; do
+            scripts/deploy/tests/integration_test.sh \
+            k8s/tests/install_k8s_tools.sh \
+            k8s/scripts/verify_release.sh \
+            k8s/scripts/deploy_staged.sh \
+            k8s/scripts/verify_k8s_stack.sh; do
             bash -n "$f"
           done
 

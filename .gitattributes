@@ -1,3 +1,9 @@
 scripts/deploy/**/*.sh text eol=lf
 ansible/** text eol=lf
 terraform/** text eol=lf
+k8s/** text eol=lf
+charts/** text eol=lf
+.github/workflows/deploy-validation.yml text eol=lf
+.github/workflows/kubernetes-validation.yml text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf

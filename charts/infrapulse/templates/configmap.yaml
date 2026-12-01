@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infrapulse-config
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "infrapulse.labels" . | nindent 4 }}
+data:
+  DB_HOST: {{ .Values.app.config.dbHost | quote }}
+  DB_PORT: {{ .Values.app.config.dbPort | quote }}
+  DB_NAME: {{ .Values.app.config.dbName | quote }}
+  DB_USER: {{ .Values.app.config.dbUser | quote }}
+  POSTGRES_DB: {{ .Values.app.config.dbName | quote }}
+  POSTGRES_USER: {{ .Values.app.config.dbUser | quote }}
+  MONITORING_ENABLED: {{ .Values.app.config.monitoringEnabled | quote }}
+  MONITORING_INTERVAL: {{ .Values.app.config.monitoringInterval | quote }}
+  MONITORING_WORKERS: {{ .Values.app.config.monitoringWorkers | quote }}
+  INCIDENT_FAILURE_THRESHOLD: {{ .Values.app.config.incidentFailureThreshold | quote }}
+  SERVICE_INCIDENT_FAILURE_THRESHOLD: {{ .Values.app.config.serviceIncidentFailureThreshold | quote }}
+  TELEGRAM_ENABLED: {{ .Values.app.config.telegramEnabled | quote }}
+  TELEGRAM_CHAT_ID: {{ .Values.app.config.telegramChatId | quote }}

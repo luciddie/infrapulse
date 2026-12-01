@@ -1,0 +1,6 @@
+InfraPulse Kubernetes release {{ .Release.Name }} deployed in namespace {{ .Values.namespace.name }}.
+
+Local loopback API access:
+  kubectl port-forward -n {{ .Values.namespace.name }} svc/infrapulse-app 18000:{{ .Values.app.service.port }} --address 127.0.0.1
+
+Note: Helm rollback does not reverse Alembic database migrations.

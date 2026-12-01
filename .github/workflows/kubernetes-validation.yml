@@ -1,0 +1,149 @@
+name: InfraPulse Kubernetes Validation
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubernetes-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  k8s-helm-static:
+    name: Helm lint, rendered-manifest security, and safety tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+
+      - name: Install PyYAML for manifest policy checks
+        run: python3 -m pip install --no-cache-dir pyyaml==6.0.3
+
+      - name: Install pinned kubectl, kind, and helm
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl"
+          curl -fsSL -o /tmp/kubectl.sha256 "https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl.sha256"
+          printf '%s  /tmp/kubectl\n' "$(cat /tmp/kubectl.sha256)" | sha256sum -c -
+          mkdir -p "${HOME}/.local/bin"
+          install -m 0755 /tmp/kubectl "${HOME}/.local/bin/kubectl"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          bash k8s/tests/install_k8s_tools.sh "${HOME}/.local/bin"
+
+      - name: Helm lint and template
+        run: |
+          helm lint charts/infrapulse
+          helm template infrapulse charts/infrapulse >/tmp/rendered.yaml
+          helm template infrapulse charts/infrapulse --set app.enabled=false >/tmp/rendered-db-only.yaml
+
+      - name: Validate rendered manifests and safety unit tests
+        run: |
+          python3 k8s/tests/validate_rendered_manifests.py
+          python3 k8s/tests/test_k8s_safety.py
+
+      - name: Secret pattern scan on Kubernetes and Helm files
+        run: |
+          if grep -rnE '(ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY)' k8s/ charts/; then
+            echo "::error::Potential secret detected in k8s/ or charts/"
+            exit 1
+          fi
+
+  k8s-kind-integration:
+    name: Isolated Kind cluster staged deployment and resilience tests
+    runs-on: ubuntu-latest
+    needs: [k8s-helm-static]
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+
+      - name: Install pinned kubectl, kind, and helm
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.local/bin"
+          curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl"
+          curl -fsSL -o /tmp/kubectl.sha256 "https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl.sha256"
+          printf '%s  /tmp/kubectl\n' "$(cat /tmp/kubectl.sha256)" | sha256sum -c -
+          install -m 0755 /tmp/kubectl "${HOME}/.local/bin/kubectl"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          bash k8s/tests/install_k8s_tools.sh "${HOME}/.local/bin"
+
+      - name: Build CI-only InfraPulse test image
+        run: docker build -t infrapulse:k8s-ci-test .
+
+      - name: Create isolated CI Kind cluster
+        id: create-cluster
+        env:
+          CI_CLUSTER: infrapulse-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          CI_KUBECONFIG: /tmp/ci-kubeconfig.yaml
+        run: |
+          set -euo pipefail
+          existing="$(kind get clusters)"
+          if grep -Fxq "${CI_CLUSTER}" <<< "${existing}"; then
+            echo "::error::Cluster collision detected for ${CI_CLUSTER}"
+            exit 1
+          fi
+          mkdir -p "$(dirname "${CI_KUBECONFIG}")"
+          touch "${CI_KUBECONFIG}"
+          chmod 600 "${CI_KUBECONFIG}"
+          sed "s/name: infrapulse-kind/name: ${CI_CLUSTER}/" k8s/kind-config.yaml > /tmp/ci-kind-config.yaml
+          kind create cluster --config /tmp/ci-kind-config.yaml --kubeconfig "${CI_KUBECONFIG}" --wait 120s
+          node_id="$(docker inspect --format '{{.Id}}' "${CI_CLUSTER}-control-plane")"
+          [[ "${node_id}" =~ ^[0-9a-f]{64}$ ]]
+          echo "node_id=${node_id}" >> "${GITHUB_OUTPUT}"
+          echo "created=true" >> "${GITHUB_OUTPUT}"
+          kind load docker-image infrapulse:k8s-ci-test --name "${CI_CLUSTER}"
+
+      - name: Run staged deployment and resilience verification
+        env:
+          CI_CLUSTER: infrapulse-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          CI_KUBECONFIG: /tmp/ci-kubeconfig.yaml
+        run: |
+          set -euo pipefail
+          bash k8s/scripts/deploy_staged.sh "${CI_KUBECONFIG}" "kind-${CI_CLUSTER}" "infrapulse:k8s-ci-test"
+          bash k8s/scripts/verify_k8s_stack.sh "${CI_KUBECONFIG}" "kind-${CI_CLUSTER}" "infrapulse:k8s-ci-test"
+
+      - name: Safely destroy CI Kind cluster
+        if: always() && steps.create-cluster.outputs.created == 'true'
+        env:
+          CI_NODE_ID: ${{ steps.create-cluster.outputs.node_id }}
+          CI_CLUSTER: infrapulse-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          CI_KUBECONFIG: /tmp/ci-kubeconfig.yaml
+        run: |
+          set -euo pipefail
+          existing="$(kind get clusters)"
+          if grep -Fxq "${CI_CLUSTER}" <<< "${existing}"; then
+            python3 k8s/tests/safe_cluster_destroy.py \
+              --cluster-name "${CI_CLUSTER}" \
+              --kubeconfig "${CI_KUBECONFIG}" \
+              --confirm-cluster-destroy "${CI_CLUSTER}" \
+              --expected-node-id "${CI_NODE_ID}" \
+              --allow-ci
+          fi

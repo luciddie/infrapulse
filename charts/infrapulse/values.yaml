@@ -1,0 +1,82 @@
+namespace:
+  name: infrapulse
+  create: false
+  podSecurity:
+    enforce: restricted
+    enforceVersion: v1.36
+    audit: restricted
+    auditVersion: v1.36
+    warn: restricted
+    warnVersion: v1.36
+
+serviceAccount:
+  create: true
+  name: infrapulse-app
+  automountServiceAccountToken: false
+
+existingSecret: infrapulse-secrets
+
+app:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/luciddie/infrapulse
+    tag: ""
+    digest: sha256:fbc05206d3b9229f78c68290385b15e889cdb9b384599a8a2596c3f8216a7c05
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8000
+  terminationGracePeriodSeconds: 35
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  securityContext:
+    readOnlyRootFilesystem: true
+  config:
+    dbHost: postgres
+    dbPort: "5432"
+    dbName: infrapulse
+    dbUser: infrapulse
+    monitoringEnabled: "false"
+    monitoringInterval: "60"
+    monitoringWorkers: "4"
+    incidentFailureThreshold: "3"
+    serviceIncidentFailureThreshold: "3"
+    telegramEnabled: "false"
+    telegramChatId: ""
+
+postgres:
+  enabled: true
+  replicas: 1
+  image:
+    repository: docker.io/library/postgres
+    tag: ""
+    digest: sha256:e80acae3f1109e8e4533618b594918936f2858c63afc7204c4773148a673add8
+    pullPolicy: IfNotPresent
+  service:
+    port: 5432
+  terminationGracePeriodSeconds: 30
+  persistence:
+    enabled: true
+    storageClassName: ""
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+networkPolicy:
+  enabled: false
