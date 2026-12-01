@@ -1,0 +1,98 @@
+---
+- name: Verify non-sensitive Terraform output contract against live Docker resources
+  hosts: infrapulse_hosts
+  gather_facts: false
+  vars:
+    terraform_contract_path: /tmp/infrapulse-tf-contract.json
+  tasks:
+    - name: Read exported Terraform contract JSON
+      ansible.builtin.slurp:
+        src: "{{ terraform_contract_path }}"
+      register: tf_contract_raw
+      check_mode: false
+
+    - name: Parse Terraform contract JSON
+      ansible.builtin.set_fact:
+        tf_contract: "{{ tf_contract_raw.content | b64decode | from_json }}"
+
+    - name: Validate Terraform contract structure, approved pair, and identities
+      ansible.builtin.assert:
+        that:
+          - tf_contract.schema_version | default('') == '1.0'
+          - tf_contract.project_name is defined
+          - tf_contract.environment is defined
+          - >-
+            (tf_contract.project_name == 'infrapulse-terraform' and tf_contract.environment == 'local')
+            or
+            (tf_contract.project_name == 'infrapulse-terraform-ci' and tf_contract.environment == 'ci')
+          - tf_contract.environment_identity | default('') == (tf_contract.project_name + ':' + tf_contract.environment)
+          - tf_contract.docker_host | default('') == 'unix:///var/run/docker.sock'
+          - tf_contract.ownership_labels is defined
+          - tf_contract.ownership_labels.managed_by | default('') == 'terraform'
+          - tf_contract.ownership_labels.project | default('') == tf_contract.project_name
+          - tf_contract.ownership_labels.environment | default('') == tf_contract.environment
+          - tf_contract.ownership_labels.stage | default('') == '16'
+          - tf_contract.network is defined
+          - tf_contract.network.id | default('') is match('^[0-9a-f]{64}$')
+          - tf_contract.network.name | default('') == (tf_contract.project_name + '_net')
+          - tf_contract.volumes is defined
+          - (tf_contract.volumes.keys() | sort) == ['alertmanager', 'grafana', 'postgres', 'prometheus']
+          - tf_contract.volumes.postgres == (tf_contract.project_name + '_postgres_data')
+          - tf_contract.volumes.prometheus == (tf_contract.project_name + '_prometheus_data')
+          - tf_contract.volumes.grafana == (tf_contract.project_name + '_grafana_data')
+          - tf_contract.volumes.alertmanager == (tf_contract.project_name + '_alertmanager_data')
+        fail_msg: "Invalid or unsafe Terraform output contract."
+
+    - name: Inspect live Docker network using explicit Unix socket
+      ansible.builtin.command:
+        argv:
+          - docker
+          - network
+          - inspect
+          - "{{ tf_contract.network.name }}"
+      environment:
+        DOCKER_HOST: unix:///var/run/docker.sock
+        DOCKER_CONTEXT: ""
+      register: tf_net_inspect
+      changed_when: false
+      check_mode: false
+
+    - name: Assert live Docker network ID, driver, and ownership labels match contract
+      ansible.builtin.assert:
+        that:
+          - (tf_net_inspect.stdout | from_json | length) == 1
+          - (tf_net_inspect.stdout | from_json)[0].Id == tf_contract.network.id
+          - (tf_net_inspect.stdout | from_json)[0].Driver == 'bridge'
+          - (tf_net_inspect.stdout | from_json)[0].Labels.managed_by == 'terraform'
+          - (tf_net_inspect.stdout | from_json)[0].Labels.project == tf_contract.project_name
+          - (tf_net_inspect.stdout | from_json)[0].Labels.environment == tf_contract.environment
+          - (tf_net_inspect.stdout | from_json)[0].Labels.stage == '16'
+        fail_msg: "Live Docker network metadata does not match Terraform contract."
+
+    - name: Inspect live Docker volumes using explicit Unix socket
+      ansible.builtin.command:
+        argv:
+          - docker
+          - volume
+          - inspect
+          - "{{ item.value }}"
+      environment:
+        DOCKER_HOST: unix:///var/run/docker.sock
+        DOCKER_CONTEXT: ""
+      loop: "{{ tf_contract.volumes | dict2items }}"
+      register: tf_vol_inspects
+      changed_when: false
+      check_mode: false
+
+    - name: Assert all live Docker volumes match expected names, drivers, and ownership labels
+      ansible.builtin.assert:
+        that:
+          - (item.stdout | from_json | length) == 1
+          - (item.stdout | from_json)[0].Name == item.item.value
+          - (item.stdout | from_json)[0].Driver == 'local'
+          - (item.stdout | from_json)[0].Labels.managed_by == 'terraform'
+          - (item.stdout | from_json)[0].Labels.project == tf_contract.project_name
+          - (item.stdout | from_json)[0].Labels.environment == tf_contract.environment
+          - (item.stdout | from_json)[0].Labels.stage == '16'
+        fail_msg: "Live Docker volume {{ item.item.value }} metadata does not match Terraform contract."
+      loop: "{{ tf_vol_inspects.results }}"

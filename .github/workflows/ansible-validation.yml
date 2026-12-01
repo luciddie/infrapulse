@@ -53,7 +53,7 @@ jobs:
           ansible --version
           ansible-inventory -i inventories/local/hosts.yml --list >/dev/null
           ansible-inventory -i inventories/example/hosts.yml --list >/dev/null
-          for pb in playbooks/bootstrap.yml playbooks/configure.yml playbooks/deploy.yml playbooks/validate.yml playbooks/site.yml; do
+          for pb in playbooks/bootstrap.yml playbooks/configure.yml playbooks/deploy.yml playbooks/validate.yml playbooks/site.yml playbooks/verify_terraform_contract.yml; do
             ansible-playbook -i inventories/local/hosts.yml --syntax-check "$pb"
           done
 
