@@ -157,5 +157,4 @@ Read [Security](docs/security.md), [reporting policy](SECURITY.md) and
 [release history](CHANGELOG.md). Historical implementation notes are
 available in [the archived development README](docs/development-history.md).
 
-No software license has been selected yet; public source visibility
-does not by itself grant redistribution rights.
+Licensed under the [MIT License](LICENSE).
