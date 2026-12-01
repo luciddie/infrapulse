@@ -1,0 +1,5 @@
+# Non-sensitive example variables for the Stage 16 local Terraform lab.
+docker_host  = "unix:///var/run/docker.sock"
+project_name = "infrapulse-terraform"
+environment  = "local"
+extra_labels = {}
