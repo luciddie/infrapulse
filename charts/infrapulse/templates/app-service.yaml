@@ -1,0 +1,20 @@
+{{- if .Values.app.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: infrapulse-app
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "infrapulse.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: {{ .Values.app.service.type }}
+  selector:
+    app.kubernetes.io/name: {{ include "infrapulse.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: {{ .Values.app.service.port }}
+      targetPort: http
+{{- end }}

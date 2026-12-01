@@ -1,0 +1,40 @@
+{{- if .Values.networkPolicy.enabled }}
+# Structural defense-in-depth NetworkPolicies.
+# Note: Kind's default kindnet CNI does not enforce NetworkPolicy; enforcement requires a policy-capable CNI (e.g. Cilium or Calico).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infrapulse-default-deny-ingress
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "infrapulse.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infrapulse-allow-app-to-postgres
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "infrapulse.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: database
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: migration
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}

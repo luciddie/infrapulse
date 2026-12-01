@@ -42,3 +42,8 @@ crash.*.log
 *.tfvars
 *.tfvars.json
 !terraform.tfvars.example
+
+# Kubernetes
+*.kubeconfig
+*.secret.yaml
+k8s/.runtime/
