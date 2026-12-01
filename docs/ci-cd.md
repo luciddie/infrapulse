@@ -71,3 +71,24 @@ A schema-changing failure can require manual recovery.
 See [operator runbook](deployment.md). The remote workflow requires
 separate server and credential provisioning; no live remote deployment
 is claimed.
+
+## Release application image (1.0.0)
+
+The Helm default points to the verified application image built from
+main commit `1b75f193adda48ec910e5964eef6053726be8667`:
+
+`ghcr.io/luciddie/infrapulse@sha256:da05c852dd3a499c4fd4312eaa733cdcf78a572f7fdeacd71816490c34777783`
+
+Both SLSA provenance and SPDX SBOM attestations were independently
+verified with the same repository, signer workflow and source-ref
+constraints as above, substituting this digest and source commit.
+All five main workflows passed:
+
+- [CI/CD](https://github.com/luciddie/infrapulse/actions/runs/46641804764)
+- [Deployment](https://github.com/luciddie/infrapulse/actions/runs/46641804791)
+- [Ansible](https://github.com/luciddie/infrapulse/actions/runs/46641804813)
+- [Terraform](https://github.com/luciddie/infrapulse/actions/runs/46641804710)
+- [Kubernetes](https://github.com/luciddie/infrapulse/actions/runs/46641804722)
+
+The chart pin is maintained separately from subsequent documentation
+or chart-only commits to avoid a self-referential image digest.

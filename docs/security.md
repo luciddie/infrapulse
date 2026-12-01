@@ -45,8 +45,10 @@ to true, and app.security.allowedNetworks to your authorized CIDRs.
 Create a separate Kubernetes Secret in the release namespace named
 infrapulse-api-key (or set app.security.apiKeySecretName) with key
 API_KEY. Do not put secret contents into values files or ConfigMaps.
-Deploy an image containing the security implementation: the historical
-default chart digest predates it. Health probes and metrics remain
+The default chart digest now points to the attested 1.0.0 image.
+Use only verified images containing the security implementation when
+overriding this digest. Protected runtime was exercised in isolated
+CI Kind using a CI-built image of the release source. Health probes and metrics remain
 unauthenticated. Restart the application after rotating its Secret.
 
 ## Limitations

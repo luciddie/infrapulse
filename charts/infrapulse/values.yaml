@@ -22,7 +22,7 @@ app:
   image:
     repository: ghcr.io/luciddie/infrapulse
     tag: ""
-    digest: sha256:fbc05206d3b9229f78c68290385b15e889cdb9b384599a8a2596c3f8216a7c05
+    digest: sha256:da05c852dd3a499c4fd4312eaa733cdcf78a572f7fdeacd71816490c34777783
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
