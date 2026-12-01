@@ -16,6 +16,14 @@ This is a single-operator portfolio lab, not a hosted commercial service.
 Local and CI environments have been exercised; a remote production
 deployment and a high-availability SLA are not claimed.
 
+## Live lab demonstration
+
+![Swagger UI for InfraPulse 1.0.0, captured from the running local Kind deployment](docs/images/swagger-v1.png)
+
+Actual local Kubernetes lab, not a production deployment or a mockup. The
+OpenAPI specification contains 24 paths. See the [demonstration and verified
+upgrade case](docs/demo.md) for runtime evidence and CI links.
+
 ## Architecture
 
 ```mermaid
