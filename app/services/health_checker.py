@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from app.database import SessionLocal
+from app.security import enforce_network_policy
 from app.models.device import Device
 
 from app.metrics import (
@@ -33,6 +34,8 @@ def check_device(device_id: int) -> dict:
             raise ValueError("Device not found")
 
         ip_address = device.ip_address
+
+    enforce_network_policy(ip_address)
 
     try:
         result = ping_host(ip_address)

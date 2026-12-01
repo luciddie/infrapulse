@@ -42,6 +42,11 @@ app:
       memory: 256Mi
   securityContext:
     readOnlyRootFilesystem: true
+  security:
+    apiAuthEnabled: false
+    apiKeySecretName: infrapulse-api-key
+    networkPolicyEnabled: false
+    allowedNetworks: ""
   config:
     dbHost: postgres
     dbPort: "5432"

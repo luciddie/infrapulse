@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from app.api.network import router as network_router
 from app.api.devices import router as devices_router
 from app.api.history import router as history_router
@@ -10,6 +10,7 @@ from app.api.service_incidents import router as service_incidents_router
 from app.api.metrics import router as metrics_router
 
 from app.config import settings
+from app.security import require_api_key
 from app.database import check_database
 from app.metrics import MONITORING_ENABLED, MONITORING_INTERVAL_SECONDS
 from app.services.scheduler import scheduler
@@ -33,13 +34,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-app.include_router(network_router)
-app.include_router(devices_router)
-app.include_router(history_router)
-app.include_router(health_router)
-app.include_router(incidents_router)
-app.include_router(services_router)
-app.include_router(service_incidents_router)
+app.include_router(network_router, dependencies=[Depends(require_api_key)])
+app.include_router(devices_router, dependencies=[Depends(require_api_key)])
+app.include_router(history_router, dependencies=[Depends(require_api_key)])
+app.include_router(health_router, dependencies=[Depends(require_api_key)])
+app.include_router(incidents_router, dependencies=[Depends(require_api_key)])
+app.include_router(services_router, dependencies=[Depends(require_api_key)])
+app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
 app.include_router(metrics_router)
 
 @app.get("/")

@@ -1,3 +1,4 @@
+from app.security import NetworkPolicyError
 from urllib.parse import urlsplit
 
 from fastapi import (
@@ -136,6 +137,8 @@ def run_service_check(service_id: int):
     try:
         return check_service(service_id)
 
+    except NetworkPolicyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         detail = str(exc)
 

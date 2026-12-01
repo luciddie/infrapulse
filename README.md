@@ -5,7 +5,7 @@ Open-source network discovery and infrastructure monitoring platform.
 ![Python](https://img.shields.io/badge/Python-3.14-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-REST_API-009688)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-336791)
-![Tests](https://img.shields.io/badge/tests-79_passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-145_collected-brightgreen)
 ![Status](https://img.shields.io/badge/status-active_development-orange)
 
 ## Overview
@@ -16,6 +16,8 @@ incidents, and deliver real-time Telegram notifications.
 
 The project is built around a modular Python backend, PostgreSQL
 storage, and a REST API.
+
+See [security and deployment boundaries](docs/security.md) before enabling remote access.
 
 ## Features
 
