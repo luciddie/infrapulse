@@ -50,6 +50,7 @@ PY
 
 cat > "${TMP_DIR}/.env" <<'EOF'
 POSTGRES_PASSWORD=integration_test_only_password
+GF_SECURITY_ADMIN_PASSWORD=integration_test_only_grafana_pw
 TELEGRAM_ENABLED=true
 TELEGRAM_BOT_TOKEN=12345:fictional_token_never_used
 TELEGRAM_CHAT_ID=999999999
