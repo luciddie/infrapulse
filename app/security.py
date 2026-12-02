@@ -1,6 +1,10 @@
 """Application-level access controls for the trusted operator lab."""
+from collections import deque
 import hmac
 import logging
+import math
+import threading
+import time
 from ipaddress import IPv4Network
 
 from fastapi import HTTPException, Security
@@ -10,6 +14,51 @@ from app.config import settings
 
 logger = logging.getLogger("infrapulse.security")
 key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+class RateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter per client key."""
+
+    def __init__(self, max_buckets: int = 2048) -> None:
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+        self._max_buckets = max_buckets
+
+    def reset(self) -> None:
+        with self._lock:
+            self._buckets.clear()
+
+    def check(self, client_key: str, limit: int, window_seconds: int) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            bucket = self._buckets.get(client_key)
+            if bucket is None:
+                if len(self._buckets) >= self._max_buckets:
+                    stale = [
+                        k for k, q in self._buckets.items()
+                        if not q or q[-1] <= cutoff
+                    ]
+                    for k in stale:
+                        del self._buckets[k]
+                    if len(self._buckets) >= self._max_buckets:
+                        oldest_key = next(iter(self._buckets))
+                        del self._buckets[oldest_key]
+                bucket = deque()
+                self._buckets[client_key] = bucket
+
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+
+            if len(bucket) >= limit:
+                retry_after = max(1, math.ceil(bucket[0] + window_seconds - now))
+                return False, retry_after
+
+            bucket.append(now)
+            return True, 0
+
+
+rate_limiter = RateLimiter()
 
 
 def require_api_key(key: str | None = Security(key_header)) -> None:

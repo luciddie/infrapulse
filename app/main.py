@@ -1,5 +1,7 @@
 from app import __version__
-from fastapi import FastAPI, HTTPException, Depends
+import logging
+from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi.responses import JSONResponse
 from app.api.network import router as network_router
 from app.api.network_profiles import router as network_profiles_router
 from app.api.devices import router as devices_router
@@ -12,7 +14,7 @@ from app.api.service_incidents import router as service_incidents_router
 from app.api.metrics import router as metrics_router
 
 from app.config import settings
-from app.security import require_api_key
+from app.security import rate_limiter, require_api_key
 from app.database import check_database
 from app.metrics import MONITORING_ENABLED, MONITORING_INTERVAL_SECONDS
 from app.services.scheduler import scheduler
@@ -35,6 +37,27 @@ app = FastAPI(
     version=__version__,
     lifespan=lifespan
 )
+
+_security_logger = logging.getLogger("infrapulse.security")
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    if settings.rate_limit_enabled and request.url.path.startswith("/api/"):
+        client_host = request.client.host if request.client else "unknown"
+        allowed, retry_after = rate_limiter.check(
+            client_host,
+            settings.rate_limit_requests,
+            settings.rate_limit_window_seconds,
+        )
+        if not allowed:
+            _security_logger.warning("event=rate_limit_exceeded path=%s", request.url.path)
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded"},
+                headers={"Retry-After": str(retry_after)},
+            )
+    return await call_next(request)
 
 app.include_router(network_router, dependencies=[Depends(require_api_key)])
 app.include_router(network_profiles_router, dependencies=[Depends(require_api_key)])
