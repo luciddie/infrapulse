@@ -50,6 +50,13 @@ runtime and browser navigation were also verified without initiating scans.
 See [management API and operational boundaries](docs/infrastructure-management.md).
 Existing screenshots show the earlier Obsidian workspace.
 
+## Security and reliability hardening (v1.4.0)
+
+- Fail-closed production authentication (`ENVIRONMENT=production` requires `API_AUTH_ENABLED=true` and >=32-char `API_KEY`), preserving safe local demo mode.
+- Configurable sliding-window rate limiting on `/api/*` (`RATE_LIMIT_ENABLED`) and optional TLS-capable Helm Ingress.
+- Parameterized Ansible security settings (`env.j2`), fail-closed Grafana admin password (`GF_SECURITY_ADMIN_PASSWORD`), and client-side `AbortController` protection in `DeviceEditor`.
+- See [SECURITY.md](SECURITY.md), [threat model](docs/threat-model.md), and [audit design](docs/audit-design.md).
+
 ## Live lab demonstration
 
 ![Swagger UI for InfraPulse 1.0.0, captured from the running local Kind deployment](docs/images/swagger-v1.png)
