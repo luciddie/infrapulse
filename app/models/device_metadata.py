@@ -6,6 +6,7 @@ class DeviceMetadataUpdate(BaseModel):
 
     display_name: str | None = Field(default=None, max_length=255)
     category: str | None = Field(default=None, max_length=80)
+    site: str | None = Field(default=None, max_length=120)
     location: str | None = Field(default=None, max_length=255)
     floor: str | None = Field(default=None, max_length=40)
     zone: str | None = Field(default=None, max_length=120)
