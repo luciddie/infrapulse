@@ -2,8 +2,11 @@ import {test,expect} from '@playwright/test';
 const device={id:1,ip_address:'192.0.2.17',hostname:'lab-router',vendor:'LabTest',mac_address:null,status:'online',last_seen:'2026-12-01T10:00:00Z'};
 test.beforeEach(async({page})=>{
  await page.route('**/api/**',async route=>{
- const path=new URL(route.request().url()).pathname;
+ const url=new URL(route.request().url());
+ const path=url.pathname;
+ if(path==='/api/devices'&&url.searchParams.get('q')==='nonexistent')return route.fulfill({json:{total:0,devices:[]}});
  const data:Record<string,unknown>={'/api/devices':{total:1,devices:[device]},'/api/interfaces':[{name:'lo',ip:'127.0.0.1',network:'127.0.0.0/8',description:'Loopback'}],'/api/services':{services:[]},'/api/incidents':{incidents:[]},'/api/service-incidents':{incidents:[]},'/api/scans':{scans:[]},'/api/devices/1/health':{checks:[]},'/api/scan':{scan_id:'test-scan'},'/api/scans/test-scan':{status:'completed',scanned_hosts:1}};
+ if(path==='/api/devices/550/health')return route.fulfill({json:{checks:[]}});
  if(!(path in data))return route.fulfill({status:404,json:{}});
  await route.fulfill({json:data[path]});
  });
@@ -15,7 +18,7 @@ test('overview, inventory search and inspector',async({page})=>{
  await page.getByRole('button',{name:/lab-router/}).click();
  await expect(page.getByRole('region',{name:'Device details'})).toBeVisible();
  await page.getByRole('button',{name:'Close details'}).click();
- await page.getByRole('textbox',{name:'Search loaded devices'}).fill('nonexistent');
+ await page.getByRole('textbox',{name:'Search all devices'}).fill('nonexistent');
  await expect(page.getByText('No matching devices.')).toBeVisible();
 });
 test('navigation and authorized scan with intercepted API',async({page})=>{
@@ -27,7 +30,7 @@ test('navigation and authorized scan with intercepted API',async({page})=>{
  await expect(page.getByText('127.0.0.1',{exact:true})).toBeVisible();
  await page.getByPlaceholder('127.0.0.1/32').fill('127.0.0.1/32');
  await expect(page.getByRole('button',{name:'Start scan'})).toBeDisabled();
- await page.getByRole('checkbox').check();
+ await page.getByRole('checkbox',{name:'I am authorized to scan this network.'}).check();
  const submitted=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/api/scan'));
  await page.getByRole('button',{name:'Start scan'}).click();
  expect((await submitted).postDataJSON()).toEqual({network:'127.0.0.1/32',resolve_dns:false,workers:8,allow_large_scan:false});
@@ -65,7 +68,7 @@ test('scan survives navigation and uses selected server interface',async({page})
  await nav.getByRole('button',{name:'Discovery',exact:true}).click();
  await page.getByPlaceholder('127.0.0.1/32').fill('127.0.0.1/32');
  await page.getByLabel('Server interface',{exact:true}).selectOption('127.0.0.1');
- await page.getByRole('checkbox').check();
+ await page.getByRole('checkbox',{name:'I am authorized to scan this network.'}).check();
  await page.getByRole('button',{name:'Start scan'}).click();
  await nav.getByRole('button',{name:'History',exact:true}).click();
  await nav.getByRole('button',{name:'Discovery',exact:true}).click();
@@ -81,35 +84,51 @@ test('unknown scan outcome requires explicit acknowledgement',async({page})=>{
  const nav=page.getByRole('navigation');
  await nav.getByRole('button',{name:'Discovery',exact:true}).click();
  await page.getByPlaceholder('127.0.0.1/32').fill('127.0.0.1/32');
- await page.getByRole('checkbox').check();
+ await page.getByRole('checkbox',{name:'I am authorized to scan this network.'}).check();
  await page.getByRole('button',{name:'Start scan'}).click();
  await expect(page.getByRole('alert')).toContainText('Scan outcome unknown');
  await nav.getByRole('button',{name:'History',exact:true}).click();
  await nav.getByRole('button',{name:'Discovery',exact:true}).click();
- await page.getByRole('checkbox').check();
+ await page.getByRole('checkbox',{name:'I am authorized to scan this network.'}).check();
  await expect(page.getByRole('button',{name:'Start scan'})).toBeDisabled();
  await page.getByRole('button',{name:'I checked History; allow another request'}).click();
- await expect(page.getByRole('checkbox')).not.toBeChecked();
+ await expect(page.getByRole('checkbox',{name:'I am authorized to scan this network.'})).not.toBeChecked();
  await expect(page.getByRole('button',{name:'Start scan'})).toBeDisabled();
 });
 
 
-test('large loaded inventory filters, sorts and paginates without overflow',async({page})=>{
- const many=Array.from({length:32},(_,i)=>({...device,id:i+1,ip_address:'192.0.2.'+(32-i),hostname:'lab-device-'+String(32-i).padStart(2,'0')+'-long-hostname-example',status:i%2?'offline':'online'}));
- await page.route('**/api/devices?*',r=>r.fulfill({json:{total:600,devices:many}}));
+test('server inventory queries paginate beyond 500 records',async({page})=>{
+ const many=Array.from({length:550},(_,i)=>({...device,id:i+1,ip_address:'192.0.2.'+(i%250+1),hostname:'lab-device-'+String(i+1).padStart(3,'0')+'-long-hostname-example',status:i%2?'offline':'online'}));
+ await page.route('**/api/devices?*',r=>{
+  const params=new URL(r.request().url()).searchParams;
+  const status=params.get('status'),q=params.get('q')??'';
+  const filtered=many.filter(d=>(!status||d.status===status)&&d.hostname.includes(q));
+  const offset=Number(params.get('offset')??0),limit=Number(params.get('limit')??100);
+  return r.fulfill({json:{total:filtered.length,devices:filtered.slice(offset,offset+limit)}});
+ });
  await page.goto('/');
  await expect(page.getByText('API connected')).toBeVisible();
  await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
- await expect(page.getByText('Only the first 32 devices are loaded.',{exact:false})).toBeVisible();
+ await expect(page.getByText('550 matching devices / server-side search')).toBeVisible();
  await page.getByLabel('Devices per page').selectOption('12');
  await expect(page.locator('.device-grid .device')).toHaveCount(12);
- await expect(page.locator('.device-grid .device').first()).toContainText('192.0.2.1');
+ await expect(page.getByText('Page 1 of 46')).toBeVisible();
+ const next=page.waitForRequest(r=>new URL(r.url()).searchParams.get('offset')==='12');
  await page.getByRole('button',{name:'Next',exact:true}).click();
- await expect(page.getByText('Page 2 of 3')).toBeVisible();
+ await next;
+ await expect(page.getByText('Page 2 of 46')).toBeVisible();
  await page.getByLabel('Filter device status').selectOption('offline');
- await expect(page.getByText('Page 1 of 2')).toBeVisible();
- await expect(page.locator('.device-grid .device').first()).toContainText('offline');
+ await expect(page.getByText('Page 1 of 23')).toBeVisible();
+ const sorted=page.waitForRequest(r=>new URL(r.url()).searchParams.get('sort')==='hostname');
  await page.getByLabel('Sort devices').selectOption('hostname');
+ await sorted;
+ await page.getByRole('textbox',{name:'Search all devices'}).fill('550');
+ await expect(page.locator('.device-grid .device')).toHaveCount(1);
+ await expect(page.locator('.device-grid .device').first()).toContainText('lab-device-550');
+ await page.locator('.device-grid .device').first().click();
+ await page.getByRole('button',{name:'View health history'}).click();
+ await expect(page.locator('select')).toHaveValue('550');
+ await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
  await page.setViewportSize({width:390,height:844});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
  await page.getByRole('button',{name:'Reset filters'}).click();
@@ -122,7 +141,7 @@ test('completed scan results show real response fields',async({page})=>{
  await page.goto('/');
  await page.getByRole('navigation').getByRole('button',{name:'Discovery',exact:true}).click();
  await page.getByPlaceholder('127.0.0.1/32').fill('127.0.0.1/32');
- await page.getByRole('checkbox').check();
+ await page.getByRole('checkbox',{name:'I am authorized to scan this network.'}).check();
  await page.getByRole('button',{name:'Start scan'}).click();
  await page.getByRole('button',{name:'View scan results'}).click();
  await expect(page.getByRole('heading',{name:'Scan results',exact:true})).toBeVisible();
@@ -150,4 +169,96 @@ test('incident filters distinguish open and resolved records',async({page})=>{
  await page.getByLabel('Filter incidents').selectOption('resolved');
  await expect(page.getByRole('cell',{name:'lab-resolved'})).toBeVisible();
  await expect(page.getByRole('cell',{name:'lab-open'})).toHaveCount(0);
+});
+
+
+test('operator edits device metadata using PATCH without changing discovery fields',async({page})=>{
+ let record={...device,display_name:null as string|null,location:null as string|null,notes:null as string|null};
+ await page.route('**/api/devices?*',r=>r.fulfill({json:{total:1,devices:[record]}}));
+ await page.route('**/api/devices/1',async r=>{
+  expect(r.request().method()).toBe('PATCH');
+  expect(r.request().postDataJSON()).toEqual({display_name:'Core router',location:'Server room',notes:'Asset inventory'});
+  record={...record,...r.request().postDataJSON()};
+  await r.fulfill({json:record});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
+ await page.getByRole('button',{name:/lab-router/}).click();
+ await page.getByRole('button',{name:'Edit metadata'}).click();
+ await page.getByLabel('Display name',{exact:true}).fill('Core router');
+ await page.getByLabel('Location',{exact:true}).fill('Server room');
+ await page.getByLabel('Notes',{exact:true}).fill('Asset inventory');
+ await page.getByRole('button',{name:'Save metadata'}).click();
+ await expect(page.getByText('Inventory metadata saved.')).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Core router',exact:true})).toBeVisible();
+ await expect(page.getByRole('region',{name:'Device details'})).toContainText('lab-router');
+ await page.getByRole('button',{name:'Close details'}).click();
+ await expect(page.getByRole('button',{name:/Core router/})).toBeVisible();
+});
+
+
+test('device audit history shows before and after values with pagination',async({page})=>{
+ await page.route('**/api/devices/1/audit?*',r=>{
+  const offset=Number(new URL(r.request().url()).searchParams.get('offset'));
+  return r.fulfill({json:{total:11,entries:[{id:11-offset,action:'metadata_updated',created_at:'2026-12-01T10:00:00Z',changes:{location:{before:offset?'Office':'Lab A',after:offset?'Lab A':'Server room'}}}]}});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
+ await page.getByRole('button',{name:/lab-router/}).click();
+ await page.getByRole('button',{name:'Show change history'}).click();
+ await expect(page.getByText('Before: Lab A',{exact:true})).toBeVisible();
+ await expect(page.getByText('After: Server room',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Next changes'}).click();
+ await expect(page.getByText('Before: Office',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Next changes'})).toBeDisabled();
+});
+
+
+test('saved profile applies discovery settings without starting a scan',async({page})=>{
+ const profile={id:1,name:'Lab',network:'127.0.0.1/32',interface_ip:null,description:null,workers:4,resolve_dns:true};
+ let scans=0;
+ await page.route('**/api/network-profiles?*',r=>r.fulfill({json:{total:1,profiles:[profile]}}));
+ await page.route('**/api/scan',r=>{scans++;expect(r.request().postDataJSON()).toEqual({network:profile.network,workers:4,resolve_dns:true,allow_large_scan:false});return r.fulfill({json:{scan_id:'test-scan'}})});
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Discovery',exact:true}).click();
+ await page.getByRole('button',{name:'Manage profiles'}).click();
+ await page.getByRole('button',{name:'Use Lab',exact:true}).click();
+ await expect(page.getByPlaceholder('127.0.0.1/32')).toHaveValue(profile.network);
+ await expect(page.getByRole('button',{name:'Start scan'})).toBeDisabled();
+ expect(scans).toBe(0);
+ await page.getByRole('checkbox',{name:'I am authorized to scan this network.'}).check();
+ await page.getByRole('button',{name:'Start scan'}).click();
+ await expect(page.getByText('Status: completed')).toBeVisible();
+ expect(scans).toBe(1);
+});
+
+
+test('inventory export includes active filters and downloads CSV',async({page})=>{
+ await page.route('**/api/devices/export?*',r=>{
+  const params=new URL(r.request().url()).searchParams;
+  expect(params.get('format')).toBe('csv');
+  expect(params.get('status')).toBe('online');
+  expect(params.get('q')).toBe('lab');
+  return r.fulfill({contentType:'text/csv',body:'id,hostname\n1,lab-router\n'});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
+ await page.getByRole('textbox',{name:'Search all devices'}).fill('lab');
+ await page.getByLabel('Filter device status').selectOption('online');
+ const downloaded=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export CSV',exact:true}).click();
+ expect((await downloaded).suggestedFilename()).toBe('infrapulse-devices.csv');
+});
+
+
+test('monitoring configuration displays effective settings without write requests',async({page})=>{
+ await page.route('**/api/monitoring/config',r=>{
+  expect(r.request().method()).toBe('GET');
+  return r.fulfill({json:{enabled:false,interval_seconds:90,workers:3,device_failure_threshold:3,service_failure_threshold:3,scheduler_running:false,configuration_source:'environment',network_policy_enabled:true,telegram_enabled:false}});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Monitoring',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Monitoring configuration'})).toBeVisible();
+ await expect(page.getByText('90 seconds',{exact:true})).toBeVisible();
+ await expect(page.getByText('Managed by deployment environment.',{exact:false})).toBeVisible();
 });

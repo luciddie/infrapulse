@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_, cast
+from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert
 
@@ -61,22 +62,61 @@ def upsert_device(
     ).one()
 
 
+def _device_filters(query: str | None, status: str | None):
+    filters = []
+    if query and query.strip():
+        term = query.strip()
+        filters.append(or_(*[
+            column.icontains(term, autoescape=True)
+            for column in (
+                Device.ip_address, Device.mac_address,
+                Device.hostname, Device.vendor, Device.display_name,
+                Device.category, Device.location, Device.floor,
+                Device.zone, Device.asset_tag, Device.notes,
+            )
+        ]))
+    if status is not None:
+        filters.append(Device.status == status)
+    return filters
+
+
 def list_devices(
     db: Session,
     limit: int = 100,
-    offset: int = 0
+    offset: int = 0,
+    *,
+    query: str | None = None,
+    status: str | None = None,
+    sort: str = "id",
+    direction: str = "asc",
 ) -> list[Device]:
+    columns = {
+        "id": Device.id,
+        "ip": cast(Device.ip_address, INET),
+        "hostname": func.lower(Device.hostname),
+        "vendor": func.lower(Device.vendor),
+        "last_seen": Device.last_seen,
+        "status": Device.status,
+    }
+    column = columns[sort]
+    ordering = column.desc() if direction == "desc" else column.asc()
     stmt = (
         select(Device)
-        .order_by(Device.id)
+        .where(*_device_filters(query, status))
+        .order_by(ordering.nulls_last(), Device.id.asc())
         .limit(limit)
         .offset(offset)
     )
-
     return list(db.scalars(stmt).all())
 
 
-def count_devices(db: Session) -> int:
-    stmt = select(func.count(Device.id))
-
+def count_devices(
+    db: Session,
+    *,
+    query: str | None = None,
+    status: str | None = None,
+) -> int:
+    stmt = select(func.count(Device.id)).where(
+        *_device_filters(query, status)
+    )
     return db.scalar(stmt) or 0

@@ -143,3 +143,16 @@ def test_scanner_cli_forwards_options(monkeypatch, capsys):
     scanner.main()
     scan.assert_called_once_with("192.0.2.0/24", interface_ip=None,
                                  resolve_dns=False, workers=3, allow_large_scan=True)
+
+
+def test_new_management_endpoints_require_key(secured):
+    for method, path, payload in (
+        ("GET", "/api/devices/summary", None),
+        ("GET", "/api/devices/export", None),
+        ("GET", "/api/devices/1/audit", None),
+        ("PATCH", "/api/devices/1", {"notes": "test"}),
+        ("GET", "/api/network-profiles", None),
+        ("POST", "/api/network-profiles", {"name": "Lab", "network": "192.0.2.0/24"}),
+        ("GET", "/api/monitoring/config", None),
+    ):
+        assert client.request(method, path, json=payload).status_code == 401

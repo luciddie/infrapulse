@@ -26,3 +26,22 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 .health-summary p{margin-bottom:10px}
 .latency-bars{height:110px;display:flex;align-items:flex-end;gap:3px;margin:12px 0;border-bottom:1px solid #ffffff22}
 .latency-bars>div{flex:1;min-width:0;border-radius:3px 3px 0 0}
+
+.device-editor{border-top:1px solid #ffffff15;margin-top:16px;padding-top:16px}
+.device-editor h3{font-size:15px;margin-bottom:12px}
+.device-editor label{display:flex;flex-direction:column;gap:6px;margin:10px 0;font-size:12px;color:#a1a1aa}
+.device-editor input,.device-editor textarea{box-sizing:border-box;width:100%;min-width:0;background:#1c1c20;border:1px solid #ffffff22;border-radius:8px;padding:9px;color:inherit;font:inherit}
+.device-editor textarea{min-height:100px;resize:vertical}
+.device-editor dd{white-space:pre-wrap;overflow-wrap:anywhere}
+.device-editor .actions{display:flex;flex-wrap:wrap;gap:8px}
+.device-editor [role="status"],.device-editor [role="alert"]{margin-top:10px;font-size:12px}
+
+.device-audit{border-top:1px solid #ffffff15;margin-top:16px;padding-top:16px}
+.device-audit h3{font-size:15px;margin-bottom:12px}
+.device-audit p{font-size:12px;margin:12px 0}
+.audit-entry{border:1px solid #ffffff14;border-radius:10px;padding:12px;margin:10px 0;font-size:12px;overflow-wrap:anywhere}
+.audit-entry>small,.audit-change>span,.audit-change>strong{display:block;white-space:pre-wrap}
+.audit-entry>small{color:#a1a1aa;margin:6px 0}
+.audit-change{margin-top:10px;padding-top:8px;border-top:1px solid #ffffff10}
+.audit-change>span{margin-top:4px;color:#b9b9c3}
+.device-audit .actions{display:flex;flex-wrap:wrap;gap:8px}

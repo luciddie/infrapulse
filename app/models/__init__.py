@@ -6,3 +6,6 @@ from app.models.incident import Incident
 from app.models.service import Service
 from app.models.service_check import ServiceCheck
 from app.models.service_incident import ServiceIncident
+from app.models.device_audit import DeviceAudit
+
+from app.models.network_profile import NetworkProfile
