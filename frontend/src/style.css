@@ -9,3 +9,20 @@ main>header,main>section,main>.hero,main>.metrics,main>.overview-grid{position:r
 .workspace-table{margin-top:16px}.workspace-table>p{margin-top:9px}.table-scroll{overflow:auto;margin-top:16px}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th,td{padding:13px 10px;border-bottom:1px solid #ffffff0d;white-space:nowrap}th{font-size:11px;color:#a1a1aa;text-transform:uppercase;letter-spacing:.5px}select{font:inherit;background:#1c1c20;color:inherit;border:1px solid #ffffff22;border-radius:10px;padding:10px;margin:12px;max-width:100%}.settings .consent{display:flex;align-items:center;gap:8px;margin:18px 0}.settings .consent input{width:16px;margin:0;accent-color:#8dd47e}button:disabled{opacity:.45;cursor:not-allowed}.scan-state{margin-top:16px;overflow-wrap:anywhere}
 @media(max-width:650px){nav{flex-wrap:wrap}nav button{flex:1 1 30%}.metric small{font-size:10px}.orbit{height:260px}}
 @media(prefers-reduced-motion:reduce){.inspector{animation:none}}
+
+.inventory-tools{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-bottom:16px}
+.inventory-tools label{display:flex;flex-direction:column;gap:6px;color:#a1a1aa;font-size:12px;flex:1;min-width:120px}
+.inventory-tools select{margin:0;width:100%}
+.inventory-tools>button{padding:10px 14px;border:1px solid #ffffff22;border-radius:10px;background:#1c1c20}
+.pagination{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;font-size:13px;color:#a1a1aa}
+.pagination .actions{display:flex;align-items:center;gap:10px;margin:0}
+.device strong,.device small,.node span{overflow-wrap:anywhere;min-width:0}
+select:focus-visible{outline:2px solid #8dd47e;outline-offset:3px}
+main::before{mask-image:linear-gradient(to bottom,#000 0%,#000 55%,transparent 100%)}
+main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:auto}
+
+.detail-action{display:block;margin-top:12px;padding:10px 12px;border:1px solid #ffffff22;border-radius:8px;background:#1c1c20;overflow-wrap:anywhere;max-width:100%}
+.health-summary{margin:16px 0;padding:14px;background:#ffffff06;border-radius:10px}
+.health-summary p{margin-bottom:10px}
+.latency-bars{height:110px;display:flex;align-items:flex-end;gap:3px;margin:12px 0;border-bottom:1px solid #ffffff22}
+.latency-bars>div{flex:1;min-width:0;border-radius:3px 3px 0 0}

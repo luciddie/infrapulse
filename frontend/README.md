@@ -37,3 +37,25 @@ Local validation: four Playwright tests, production build, isolated Docker
 smoke tests, Helm lint with frontend disabled and enabled, Kubernetes server
 dry run, temporary frontend rollout and live API proxy, and live browser
 navigation. No actual scan was initiated during these tests.
+
+## Workspace features in v1.2.0
+
+- Inventory filtering, sorting and pagination operate on at most 500 loaded
+  devices. They do not search the entire database.
+- Discovery supports explicit server interface selection and requires operator
+  authorization. Submitted scan state survives navigation within the workspace,
+  but not a full browser reload. If submission outcome is uncertain, consult
+  History before retrying. The backend remains responsible for target policy
+  and concurrent scan rejection.
+- Completed scan results use the live scan manager endpoint. Older historical
+  scans may have no available result payload; an unavailable result is shown
+  as an error rather than invented data.
+- Health summaries use up to 50 recorded checks. A successful-check percentage
+  is not a time-weighted availability SLA. Missing latency measurements are
+  shown separately from measured values.
+- Incidents are filtered within the loaded device and service incident sets,
+  up to 100 records per category.
+- Ten Playwright scenarios cover navigation, API authentication, mobile
+  layout, scan state and selected interface, uncertain submission outcomes,
+  inventory pagination, scan results, health charts and incident filtering.
+  Scan requests in these tests are intercepted; no real network is scanned.
