@@ -80,6 +80,7 @@ def start_scan(request: ScanRequest):
         )
 
     return {
+        "id": scan_id,
         "scan_id": scan_id,
         "status_url": f"/api/scans/{scan_id}"
     }
@@ -96,11 +97,13 @@ def scan_status(scan_id: str):
             detail="Scan not found"
         )
 
-    return {
+    payload = {
         key: value
         for key, value in scan.items()
         if key != "results"
     }
+    payload.setdefault("scan_id", payload["id"])
+    return payload
 
 
 @router.get("/scans/{scan_id}/results")
@@ -128,6 +131,7 @@ def scan_results(scan_id: str):
     ]
 
     return {
+        "id": scan_id,
         "scan_id": scan_id,
         "scanned_hosts": len(results),
         "online_devices": len(online),

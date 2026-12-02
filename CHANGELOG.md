@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased
+## Unreleased (v1.4.0)
+
+- Enforce fail-closed API authentication in `ENVIRONMENT=production`, add configurable sliding-window rate limiting (`/api/*`), TLS-capable Helm Ingress, and parameterize Ansible security & Grafana admin password configuration.
+- Prevent stale `DeviceEditor` `PATCH` responses/updates via `AbortController` on device/key switch or unmount, remove unused `Database` import, and add Playwright regression test.
+- Align `id` and `scan_id` fields across scan history and live/completed scan result endpoints, include `device_id` in completed scan results, and add `SECURITY.md`, `docs/threat-model.md`, and `docs/audit-design.md`.
+
+## 1.3.1
+
+- Fix duplicate React keys in `DeviceEditor` and `DeviceAuditHistory` inside the Device Inspector (#28).
+- Update backend, frontend, and Helm chart versions to `1.3.1` (#29).
+
+## 1.3.0 - Infrastructure Management
+
+- Server-side inventory search, filtering, sorting, and pagination.
+- Device metadata editor and per-device change history (`device_audit`).
+- Saved network profiles (`network_profiles`) with explicit scan authorization.
+- Filtered CSV/JSON export, global status totals, and read-only monitoring configuration.
 
 ## 1.2.0 - Obsidian Reliability and UX
 
