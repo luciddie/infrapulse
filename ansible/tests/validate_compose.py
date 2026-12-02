@@ -14,7 +14,7 @@ import yaml
 
 EXPECTED_SERVICES = {"postgres", "migrate", "app", "prometheus", "grafana", "alertmanager"}
 EXPECTED_VOLUMES = {"postgres_data", "prometheus_data", "grafana_data", "alertmanager_data"}
-SENSITIVE_ENV_PREFIXES = ("POSTGRES_PASSWORD", "API_KEY", "TELEGRAM_", "DEPLOY_TELEGRAM_")
+SENSITIVE_ENV_PREFIXES = ("POSTGRES_PASSWORD", "GF_SECURITY_ADMIN_PASSWORD", "API_KEY", "TELEGRAM_", "DEPLOY_TELEGRAM_")
 STRIPPED_INHERITED_VARS = {
     "POSTGRES_PASSWORD",
     "API_AUTH_ENABLED",

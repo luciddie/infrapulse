@@ -6,6 +6,10 @@ metadata:
   labels:
     {{- include "infrapulse.labels" . | nindent 4 }}
 data:
+  ENVIRONMENT: {{ .Values.app.config.environment | default "development" | quote }}
+  RATE_LIMIT_ENABLED: {{ .Values.app.config.rateLimitEnabled | default "false" | quote }}
+  RATE_LIMIT_REQUESTS: {{ .Values.app.config.rateLimitRequests | default "120" | quote }}
+  RATE_LIMIT_WINDOW_SECONDS: {{ .Values.app.config.rateLimitWindowSeconds | default "60" | quote }}
   DB_HOST: {{ .Values.app.config.dbHost | quote }}
   DB_PORT: {{ .Values.app.config.dbPort | quote }}
   DB_NAME: {{ .Values.app.config.dbName | quote }}
