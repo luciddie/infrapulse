@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 1.1.0 - Obsidian
+
+- React and TypeScript workspace with seven sections, responsive inventory and authorized discovery.
+- Optional loopback Docker Compose UI and opt-in Helm deployment.
+- Same-origin Nginx API proxy, in-memory API key and read-only non-root runtime.
+- Browser tests, isolated container smoke tests and Trivy vulnerability gate.
+- Patched Nginx 1.30.8 runtime and removal of unused modules.
+- Commit-addressed frontend container publication from the tested image.
+- Live lab screenshots and setup documentation.
+
+## 1.0.0
+
 - Optional API key authentication for REST API routes.
 - IPv4 network allowlist for discovery and scheduled/manual probes.
 - Configuration validation, security-denial logging and CLI option fixes.

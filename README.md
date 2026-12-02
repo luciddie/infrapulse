@@ -2,6 +2,7 @@
 
 **Network discovery, infrastructure monitoring and a reproducible DevOps delivery lab.**
 
+[![Obsidian Frontend](https://github.com/luciddie/infrapulse/actions/workflows/frontend.yml/badge.svg?branch=main)](https://github.com/luciddie/infrapulse/actions/workflows/frontend.yml)
 [![CI/CD](https://github.com/luciddie/infrapulse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/luciddie/infrapulse/actions/workflows/ci.yml)
 [![Kubernetes](https://github.com/luciddie/infrapulse/actions/workflows/kubernetes-validation.yml/badge.svg?branch=main)](https://github.com/luciddie/infrapulse/actions/workflows/kubernetes-validation.yml)
 [![Ansible](https://github.com/luciddie/infrapulse/actions/workflows/ansible-validation.yml/badge.svg?branch=main)](https://github.com/luciddie/infrapulse/actions/workflows/ansible-validation.yml)
@@ -49,7 +50,9 @@ upgrade case](docs/demo.md) for runtime evidence and CI links.
 
 ```mermaid
 flowchart LR
-    User[Operator / Swagger] --> API[FastAPI]
+    User[Operator] --> UI[Obsidian / Nginx]
+    UI --> API[FastAPI]
+    User --> API
     API --> Security[API key and target policy]
     Security --> Discovery[Network discovery]
     Security --> Checks[ICMP / TCP / HTTP]
