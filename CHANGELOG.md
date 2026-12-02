@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.2.0 - Obsidian Reliability and UX
+
+- Preserve submitted scan state across navigation, select a server interface and retry unavailable status.
+- Bound API requests with timeouts; require explicit acknowledgement of uncertain scan outcomes.
+- Filter and sort loaded inventory, with client-side pagination and explicit subset limits.
+- Extended device inspector and links to recorded health checks.
+- Completed scan results, recorded check latency charts and incident status filters.
+- Responsive layout refinements and expanded Playwright regression suite.
+
+
 ## 1.1.0 - Obsidian
 
 - React and TypeScript workspace with seven sections, responsive inventory and authorized discovery.
