@@ -113,12 +113,26 @@ class ScanManager:
             results = None
 
             if scan.status == "completed":
+                from sqlalchemy import select
+                from app.models.device import Device
+
                 records = scans.get_scan_results(
                     db, scan_uuid
+                )
+                ips = [record.ip_address for record in records]
+                ip_to_device_id = (
+                    dict(
+                        db.execute(
+                            select(Device.ip_address, Device.id).where(Device.ip_address.in_(ips))
+                        ).all()
+                    )
+                    if ips
+                    else {}
                 )
 
                 results = [
                     {
+                        "device_id": ip_to_device_id.get(record.ip_address),
                         "ip": record.ip_address,
                         "mac": record.mac_address,
                         "hostname": record.hostname,

@@ -36,6 +36,7 @@ def get_scan_history(
         "scans": [
             {
                 "id": str(scan.id),
+                "scan_id": str(scan.id),
                 "network": scan.network,
                 "status": scan.status,
                 "scanned_hosts": scan.scanned_hosts,
