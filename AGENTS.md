@@ -1,0 +1,3 @@
+# InfraPulse contributor instructions
+Keep the stable backend and existing deployment contracts intact. Work through feature branches and required CI; never bypass protection. Use fictional lab data only in screenshots. Never scan a network without explicit authorization. Never commit secrets, local config, generated dependencies or customer data.
+Frontend: follow frontend/DESIGN.md. Show unavailable data honestly; discovered inventory is not physical topology. Prefer accessible controls, typed API contracts, small components and explicit error/empty/loading states. Verify builds and actual runtime before claiming completion.

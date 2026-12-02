@@ -1,0 +1,18 @@
+# Optional local UI. Existing backend deployment remains unchanged.
+services:
+  frontend:
+    build:
+      context: ./frontend
+    image: infrapulse-frontend:dev
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m,uid=101,gid=101,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 96m
+    restart: unless-stopped

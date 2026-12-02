@@ -85,3 +85,8 @@ postgres:
 
 networkPolicy:
   enabled: false
+
+frontend:
+  enabled: false
+  image:
+    reference: ""

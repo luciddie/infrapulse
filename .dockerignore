@@ -56,3 +56,6 @@ README.md
 requirements-dev.txt
 Dockerfile
 .dockerignore
+
+# Separate frontend build context
+frontend/
