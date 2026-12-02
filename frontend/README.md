@@ -18,6 +18,10 @@ Open http://127.0.0.1:8080. This starts dependencies if needed; do not run it ag
 
 Tests intercept API calls and do not probe real networks. Frontend container health checks only Nginx; backend readiness is checked separately.
 
+## Registry delivery
+
+Main-branch CI publishes the exact tested frontend image to ghcr.io/luciddie/infrapulse-frontend using a commit-SHA tag and build provenance. Use the verified digest from CI or release notes. The local Compose example builds from source; the Helm image reference can use the registry digest. Registry access may require authentication if the package is private.
+
 ## Kubernetes lab
 
 The Helm chart defaults to frontend.enabled=false. When enabled, set
