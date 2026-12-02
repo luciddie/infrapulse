@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (v1.4.0)
+## 1.4.0 - Security and Reliability Hardening
 
 - Enforce fail-closed API authentication in `ENVIRONMENT=production`, add configurable sliding-window rate limiting (`/api/*`), TLS-capable Helm Ingress, and parameterize Ansible security & Grafana admin password configuration.
 - Prevent stale `DeviceEditor` `PATCH` responses/updates via `AbortController` on device/key switch or unmount, remove unused `Database` import, and add Playwright regression test.
