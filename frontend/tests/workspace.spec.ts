@@ -262,3 +262,34 @@ test('monitoring configuration displays effective settings without write request
  await expect(page.getByText('90 seconds',{exact:true})).toBeVisible();
  await expect(page.getByText('Managed by deployment environment.',{exact:false})).toBeVisible();
 });
+
+
+test('switching device aborts in-flight metadata save and prevents stale UI update',async({page})=>{
+ const devices=[
+  {id:1,ip_address:'192.0.2.10',hostname:'router-1',vendor:'Lab',status:'online',last_seen:'2026-12-02T10:00:00Z',notes:'first'},
+  {id:2,ip_address:'192.0.2.20',hostname:'router-2',vendor:'Lab',status:'online',last_seen:'2026-12-02T10:00:00Z',notes:'second'},
+ ];
+ let patchAborted=false;
+ await page.route('**/api/devices?*',r=>r.fulfill({json:{total:2,devices}}));
+ await page.route('**/api/devices/1',async r=>{
+  if(r.request().method()==='PATCH'){
+   r.request().frame().page().once('requestfailed',req=>{if(req.url().endsWith('/api/devices/1'))patchAborted=true});
+   await new Promise(res=>setTimeout(res,400));
+   try{await r.fulfill({json:{...devices[0],notes:'updated-1'}})}catch{}
+   return;
+  }
+  return r.fulfill({json:devices[0]});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
+ await page.getByText('router-1').click();
+ await page.getByRole('button',{name:'Edit metadata'}).click();
+ await page.getByLabel('Notes').fill('stale-update');
+ await page.getByRole('button',{name:'Save metadata'}).click();
+ await page.getByText('router-2').click();
+ await expect(page.getByText('second')).toBeVisible();
+ await page.waitForTimeout(500);
+ await expect(page.getByText('Inventory metadata saved.')).toHaveCount(0);
+ await expect(page.getByText('second')).toBeVisible();
+ expect(patchAborted).toBeTruthy();
+});
