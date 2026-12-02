@@ -1,6 +1,6 @@
-import React, {useEffect,useState} from 'react';
+import React, {useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Activity, Radar, ArrowUpRight, Check, CircleAlert, Database, LayoutDashboard, Network, Search, Server, Settings, RefreshCw, Shield, X, Laptop, Clock} from 'lucide-react';
+import {Activity, Radar, ArrowUpRight, Check, CircleAlert, LayoutDashboard, Network, Search, Server, Settings, RefreshCw, Shield, X, Laptop, Clock} from 'lucide-react';
 import './style.css';
 
 type Metadata={display_name:string|null;category:string|null;location:string|null;floor:string|null;zone:string|null;asset_tag:string|null;notes:string|null};
@@ -246,18 +246,42 @@ function DeviceEditor({device,apiKey,onSaved}:{device:Device;apiKey:string;onSav
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
  const [problem,setProblem]=useState('');
+ const abortRef=useRef<AbortController|null>(null);
+ const contextRef=useRef({deviceId:device.id,apiKey});
+ useEffect(()=>{
+  contextRef.current={deviceId:device.id,apiKey};
+  // Client-side abort prevents stale UI updates; it does not guarantee rollback of an in-flight server transaction.
+  abortRef.current?.abort();
+  abortRef.current=null;
+  setEditing(false);setBusy(false);setProblem('');setMessage('');
+  setDraft(Object.fromEntries(metadataFields.map(([name])=>[name,device[name]??''])) as Record<keyof Metadata,string>);
+  return()=>{abortRef.current?.abort();abortRef.current=null};
+ },[device.id,apiKey]);
  async function save(e:React.FormEvent){
   e.preventDefault();if(busy)return;
+  const controller=new AbortController();
+  const targetId=device.id;
+  const targetKey=apiKey;
+  abortRef.current?.abort();
+  abortRef.current=controller;
   setBusy(true);setProblem('');setMessage('');
   try{
    const payload=Object.fromEntries(metadataFields.filter(([name])=>draft[name]!== (device[name]??'')).map(([name])=>[name,draft[name].trim()||null]));
-   const response=await fetch('/api/devices/'+device.id,{method:'PATCH',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',...(apiKey?{'X-API-Key':apiKey}:{})},body:JSON.stringify(payload)});
+   const response=await fetch('/api/devices/'+targetId,{method:'PATCH',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),headers:{'Content-Type':'application/json',...(targetKey?{'X-API-Key':targetKey}:{})},body:JSON.stringify(payload)});
+   if(controller.signal.aborted||contextRef.current.deviceId!==targetId||contextRef.current.apiKey!==targetKey)return;
    if(!response.ok)throw Error('Save rejected ('+response.status+'). Reload device before retrying.');
    const updated=await response.json() as Device;
-   if(updated.id!==device.id)throw Error('Unexpected response; refresh inventory before retrying.');
+   if(controller.signal.aborted||contextRef.current.deviceId!==targetId||contextRef.current.apiKey!==targetKey)return;
+   if(updated.id!==targetId)throw Error('Unexpected response; refresh inventory before retrying.');
    onSaved(updated);setEditing(false);setMessage('Inventory metadata saved.');
-  }catch(e){setProblem(e instanceof Error&&e.message.startsWith('Save rejected')?e.message:'Save outcome unavailable. Refresh inventory before retrying.')}
-  finally{setBusy(false)}
+  }catch(e){
+   if(controller.signal.aborted||contextRef.current.deviceId!==targetId||contextRef.current.apiKey!==targetKey)return;
+   setProblem(e instanceof Error&&e.message.startsWith('Save rejected')?e.message:'Save outcome unavailable. Refresh inventory before retrying.');
+  }
+  finally{
+   if(abortRef.current===controller)abortRef.current=null;
+   if(!controller.signal.aborted&&contextRef.current.deviceId===targetId&&contextRef.current.apiKey===targetKey)setBusy(false);
+  }
  }
  return <div className="device-editor"><h3>Inventory metadata</h3>{editing?<form onSubmit={save}>{metadataFields.map(([name,label,max])=><label key={name}>{label}{name==='notes'?<textarea maxLength={max} value={draft[name]} disabled={busy} onChange={e=>setDraft(old=>({...old,[name]:e.target.value}))}/>:<input maxLength={max} value={draft[name]} disabled={busy} onChange={e=>setDraft(old=>({...old,[name]:e.target.value}))}/>}</label>)}<div className="actions"><button type="submit" disabled={busy||!!problem}>{busy?'Saving...':'Save metadata'}</button><button type="button" disabled={busy} onClick={()=>{setEditing(false);setProblem('')}}>Cancel edit</button></div>{problem&&<p role="alert">{problem}</p>}</form>:<><dl>{metadataFields.map(([name,label])=><React.Fragment key={name}><dt>{label}</dt><dd>{device[name]||'Not set'}</dd></React.Fragment>)}</dl><button className="detail-action" onClick={()=>{setDraft(initial());setMessage('');setProblem('');setEditing(true)}}>Edit metadata</button></>}{message&&<p role="status">{message}</p>}</div>
 }
