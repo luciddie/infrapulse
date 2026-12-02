@@ -1,6 +1,7 @@
 from app import __version__
 from fastapi import FastAPI, HTTPException, Depends
 from app.api.network import router as network_router
+from app.api.network_profiles import router as network_profiles_router
 from app.api.devices import router as devices_router
 from app.api.history import router as history_router
 from app.api.health import router as health_router
@@ -36,6 +37,7 @@ app = FastAPI(
 )
 
 app.include_router(network_router, dependencies=[Depends(require_api_key)])
+app.include_router(network_profiles_router, dependencies=[Depends(require_api_key)])
 app.include_router(devices_router, dependencies=[Depends(require_api_key)])
 app.include_router(history_router, dependencies=[Depends(require_api_key)])
 app.include_router(health_router, dependencies=[Depends(require_api_key)])
@@ -79,4 +81,19 @@ def ready():
     return {
         "status": "ready",
         "database": "connected"
+    }
+
+
+@app.get("/api/monitoring/config", dependencies=[Depends(require_api_key)])
+def monitoring_config():
+    return {
+        "enabled": settings.monitoring_enabled,
+        "interval_seconds": settings.monitoring_interval,
+        "workers": settings.monitoring_workers,
+        "device_failure_threshold": settings.incident_failure_threshold,
+        "service_failure_threshold": settings.service_incident_failure_threshold,
+        "scheduler_running": bool(scheduler.thread and scheduler.thread.is_alive()),
+        "configuration_source": "environment",
+        "network_policy_enabled": settings.network_policy_enabled,
+        "telegram_enabled": settings.telegram_enabled,
     }

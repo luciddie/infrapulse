@@ -38,6 +38,18 @@ frontend image reference. Browser tests use intercepted API responses;
 container smoke tests use an isolated fixture. The real local Kubernetes
 runtime and browser navigation were also verified without initiating scans.
 
+## Infrastructure management (v1.3.0)
+
+- Server-side inventory search, status filtering, sorting and pagination.
+- Operator-managed device names, category, location, floor, zone, asset tag and notes.
+- Per-device metadata change history with before/after values.
+- Saved network profiles with explicit scan authorization.
+- CSV and JSON exports of matching inventory (up to 10,000 devices per request).
+- Global device status totals and read-only effective monitoring configuration.
+
+See [management API and operational boundaries](docs/infrastructure-management.md).
+Existing screenshots show the earlier Obsidian workspace.
+
 ## Live lab demonstration
 
 ![Swagger UI for InfraPulse 1.0.0, captured from the running local Kind deployment](docs/images/swagger-v1.png)

@@ -191,3 +191,166 @@ def test_successful_scan(monkeypatch):
     assert data["scanned_hosts"] == 1
     assert data["online_devices"] == 1
     assert data["devices"][0]["ip"] == "127.0.0.1"
+
+def test_inventory_server_query_sort_and_pagination():
+    from app.database import SessionLocal
+    from app.repositories.devices import upsert_device
+    with SessionLocal.begin() as db:
+        for i in range(1, 551):
+            # Two valid documentation subnets, with deterministic numerical ordering.
+            ip = f"192.0.2.{i}" if i <= 254 else (
+                f"198.51.100.{i-254}" if i <= 508 else f"203.0.113.{i-508}"
+            )
+            device = upsert_device(db, {"ip": ip, "hostname": f"router-{i}", "vendor": "Lab%Vendor" if i == 550 else "Lab Router"})
+            if i % 2 == 0:
+                device.status = "offline"
+    response = client.get("/api/devices", params={"limit": 24, "offset": 528, "sort": "ip"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 550
+    assert len(data["devices"]) == 22
+    assert data["devices"][-1]["hostname"] == "router-550"
+    response = client.get("/api/devices", params={"q": "ROUTER", "status": "offline", "sort": "ip", "direction": "desc", "limit": 2})
+    assert response.status_code == 200
+    assert response.json()["total"] == 275
+    assert [r["hostname"] for r in response.json()["devices"]] == ["router-550", "router-548"]
+    response = client.get("/api/devices", params={"q": "%"})
+    assert response.json()["total"] == 1
+    assert response.json()["devices"][0]["hostname"] == "router-550"
+    response = client.get("/api/devices", params={"q": "_"})
+    assert response.json()["total"] == 0
+    response = client.get("/api/devices", params={"sort": "ip", "limit": 12})
+    assert [r["ip_address"] for r in response.json()["devices"]] == [f"192.0.2.{i}" for i in range(1, 13)]
+    for params in ({"sort": "invalid"}, {"direction": "invalid"}, {"status": "invalid"}, {"q": "x"*256}):
+        assert client.get("/api/devices", params=params).status_code == 422
+
+
+def test_device_metadata_patch_and_discovery_preservation():
+    from app.database import SessionLocal
+    from app.repositories.devices import upsert_device
+    with SessionLocal.begin() as db:
+        device = upsert_device(db, {"ip": "192.0.2.45", "hostname": "auto-router"})
+        device_id = device.id
+    url = f"/api/devices/{device_id}"
+    assert client.get(url).json()["display_name"] is None
+    response = client.patch(url, json={
+        "display_name": " Core Router ", "category": "Router",
+        "location": "Server room", "floor": "1", "zone": "Lab",
+        "asset_tag": "IT-0001", "notes": "Operator notes",
+    })
+    assert response.status_code == 200
+    assert response.json()["display_name"] == "Core Router"
+    assert response.json()["hostname"] == "auto-router"
+    assert client.get("/api/devices", params={"q": "IT-0001"}).json()["total"] == 1
+    assert client.get("/api/devices", params={"q": "Server room"}).json()["total"] == 1
+    with SessionLocal.begin() as db:
+        upsert_device(db, {"ip": "192.0.2.45", "hostname": "new-auto-host"})
+    record = client.get(url).json()
+    assert record["hostname"] == "new-auto-host"
+    assert record["display_name"] == "Core Router"
+    assert record["notes"] == "Operator notes"
+    assert client.patch(url, json={"notes": None}).json()["notes"] is None
+    assert client.patch(url, json={"zone": "  "}).json()["zone"] is None
+    assert client.get(url).json()["asset_tag"] == "IT-0001"
+    for payload in ({"ip_address": "192.0.2.99"}, {"status": "offline"},
+                    {"notes": "x"*4001}, {"display_name": 5},
+                    {"location": "a\x00b"}):
+        assert client.patch(url, json=payload).status_code == 422
+    assert client.patch("/api/devices/999999", json={"notes": "test"}).status_code == 404
+    assert client.get(url).json()["ip_address"] == "192.0.2.45"
+
+
+def test_device_metadata_audit_records_only_actual_changes():
+    from app.database import SessionLocal
+    from app.repositories.devices import upsert_device
+    with SessionLocal.begin() as db:
+        device_id = upsert_device(db, {"ip": "192.0.2.80"}).id
+    url = f"/api/devices/{device_id}"
+    assert client.get(url + "/audit").json()["total"] == 0
+    assert client.patch(url, json={"location": "Lab A"}).status_code == 200
+    assert client.patch(url, json={"location": "Lab A"}).status_code == 200
+    assert client.patch(url, json={"location": "Lab B", "notes": "Moved"}).status_code == 200
+    assert client.patch(url, json={"status": "offline"}).status_code == 422
+    with SessionLocal.begin() as db:
+        upsert_device(db, {"ip": "192.0.2.80", "hostname": "scanner-update"})
+    data = client.get(url + "/audit", params={"limit": 1}).json()
+    assert data["total"] == 2
+    assert len(data["entries"]) == 1
+    assert data["entries"][0]["changes"] == {
+        "location": {"before": "Lab A", "after": "Lab B"},
+        "notes": {"before": None, "after": "Moved"},
+    }
+    older = client.get(url + "/audit", params={"offset": 1}).json()
+    assert older["entries"][0]["changes"] == {
+        "location": {"before": None, "after": "Lab A"}
+    }
+    assert client.get("/api/devices/999999/audit").status_code == 404
+    assert client.get(url + "/audit", params={"limit": 101}).status_code == 422
+
+
+def test_network_profiles_crud_and_no_probe(monkeypatch):
+    from unittest.mock import Mock
+    from app.config import settings
+    probe = Mock()
+    monkeypatch.setattr("app.api.network.scan_manager.start_scan", probe)
+    monkeypatch.setattr(settings, "network_policy_enabled", True)
+    monkeypatch.setattr(settings, "allowed_networks", "192.0.2.0/24")
+    url = "/api/network-profiles"
+    payload = {"name": "Lab", "network": "192.0.2.0/28", "workers": 4,
+               "interface_ip": "192.0.2.1", "resolve_dns": True}
+    response = client.post(url, json=payload)
+    assert response.status_code == 201
+    profile_id = response.json()["id"]
+    assert client.get(url).json()["total"] == 1
+    assert client.post(url, json=payload).status_code == 409
+    assert client.post(url, json={**payload, "network": "198.51.100.0/24"}).status_code == 403
+    for changes in ({"network": "192.0.2.1/24"}, {"network": "0.0.0.0/0"},
+                    {"workers": 17}, {"allow_large_scan": True}, {"name": " "}):
+        assert client.post(url, json={**payload, **changes}).status_code == 422
+    assert client.put(f"{url}/{profile_id}", json={**payload, "name": "Updated"}).json()["name"] == "Updated"
+    assert client.delete(f"{url}/{profile_id}").status_code == 204
+    assert client.get(url).json()["total"] == 0
+    assert client.delete(f"{url}/{profile_id}").status_code == 404
+    probe.assert_not_called()
+
+
+def test_inventory_export_and_summary():
+    import csv
+    import io
+    from app.database import SessionLocal
+    from app.repositories.devices import upsert_device
+    with SessionLocal.begin() as db:
+        device = upsert_device(db, {"ip": "192.0.2.90", "hostname": "=1+1"})
+        device.location = "Test room"
+        device.notes = "line 1\nline 2"
+        other = upsert_device(db, {"ip": "192.0.2.91"})
+        other.status = "offline"
+    assert client.get("/api/devices/summary").json() == {
+        "total": 2, "online": 1, "offline": 1, "unknown": 0}
+    response = client.get("/api/devices/export", params={"format": "json", "status": "online"})
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["devices"][0]["hostname"] == "=1+1"
+    assert response.json()["devices"][0]["location"] == "Test room"
+    assert "attachment" in response.headers["content-disposition"]
+    response = client.get("/api/devices/export", params={"format": "csv", "q": "Test room"})
+    rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+    assert len(rows) == 1
+    assert rows[0]["hostname"] == "'=1+1"
+    assert rows[0]["notes"] == "line 1\nline 2"
+    assert client.get("/api/devices/export", params={"format": "xml"}).status_code == 422
+
+
+def test_monitoring_config_reports_safe_effective_settings(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "monitoring_enabled", False)
+    monkeypatch.setattr(settings, "monitoring_interval", 90)
+    monkeypatch.setattr(settings, "monitoring_workers", 3)
+    response = client.get("/api/monitoring/config")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["enabled"] is False
+    assert data["interval_seconds"] == 90
+    assert data["workers"] == 3
+    assert data["configuration_source"] == "environment"
+    assert "api_key" not in data and "telegram_bot_token" not in data

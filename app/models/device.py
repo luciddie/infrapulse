@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import String, DateTime, func
+from sqlalchemy import String, DateTime, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -32,6 +32,15 @@ class Device(Base):
     vendor: Mapped[str | None] = mapped_column(
         String(255)
     )
+
+    # Operator-managed inventory; discovery must not overwrite these fields.
+    display_name: Mapped[str | None] = mapped_column(String(255))
+    category: Mapped[str | None] = mapped_column(String(80))
+    location: Mapped[str | None] = mapped_column(String(255))
+    floor: Mapped[str | None] = mapped_column(String(40))
+    zone: Mapped[str | None] = mapped_column(String(120))
+    asset_tag: Mapped[str | None] = mapped_column(String(120))
+    notes: Mapped[str | None] = mapped_column(Text)
 
     status: Mapped[str] = mapped_column(
         String(20),
