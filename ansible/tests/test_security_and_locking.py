@@ -36,6 +36,7 @@ def build_valid_stage(stage: Path) -> None:
 
     (stage / ".env").write_text(
         "POSTGRES_PASSWORD=test_password_12345\n"
+        "GF_SECURITY_ADMIN_PASSWORD=test_grafana_pass_12345\n"
         "DB_HOST=postgres\nDB_PORT=5432\nDB_NAME=infrapulse\nDB_USER=infrapulse\n"
         "MONITORING_ENABLED=false\nMONITORING_INTERVAL=60\nMONITORING_WORKERS=4\n"
         "INCIDENT_FAILURE_THRESHOLD=3\nSERVICE_INCIDENT_FAILURE_THRESHOLD=3\n"

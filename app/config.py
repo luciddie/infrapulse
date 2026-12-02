@@ -1,6 +1,7 @@
+from ipaddress import IPv4Network
+from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import SecretStr, Field, model_validator
-from ipaddress import IPv4Network
 from sqlalchemy.engine import URL
 
 
@@ -12,6 +13,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True
     )
 
+    environment: Literal["development", "staging", "production"] = "development"
     postgres_password: SecretStr
 
     db_host: str = "127.0.0.1"
@@ -23,9 +25,14 @@ class Settings(BaseSettings):
     api_key: SecretStr | None = None
     network_policy_enabled: bool = False
     allowed_networks: str = ""
+    rate_limit_enabled: bool = False
+    rate_limit_requests: int = Field(default=120, ge=1, le=10000)
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
 
     @model_validator(mode="after")
     def validate_security(self):
+        if self.environment == "production" and not self.api_auth_enabled:
+            raise ValueError("Production environment requires API_AUTH_ENABLED=true")
         if self.api_auth_enabled:
             key = self.api_key.get_secret_value() if self.api_key else ""
             if len(key) < 32 or not key.isascii() or any(c.isspace() for c in key):

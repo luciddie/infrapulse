@@ -115,6 +115,9 @@ def test_service_denied_before_probe(secured, monkeypatch, protocol):
     {"monitoring_workers": 0},
     {"monitoring_interval": 0},
     {"db_port": 65536},
+    {"environment": "production", "api_auth_enabled": False},
+    {"rate_limit_requests": 0},
+    {"rate_limit_window_seconds": 0},
 ])
 def test_invalid_settings(overrides):
     defaults = dict(postgres_password="fictional-password", api_auth_enabled=False,
@@ -156,3 +159,35 @@ def test_new_management_endpoints_require_key(secured):
         ("GET", "/api/monitoring/config", None),
     ):
         assert client.request(method, path, json=payload).status_code == 401
+
+
+def test_production_settings_require_auth():
+    cfg = Settings(
+        _env_file=None,
+        environment="production",
+        postgres_password="fictional-password",
+        api_auth_enabled=True,
+        api_key=TEST_KEY,
+    )
+    assert cfg.environment == "production"
+    assert cfg.api_auth_enabled is True
+
+
+def test_rate_limiting_blocks_excess_api_requests_but_allows_probes(monkeypatch):
+    from app.security import rate_limiter
+
+    rate_limiter.reset()
+    monkeypatch.setattr(settings, "api_auth_enabled", False)
+    monkeypatch.setattr(settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(settings, "rate_limit_requests", 2)
+    monkeypatch.setattr(settings, "rate_limit_window_seconds", 60)
+    monkeypatch.setattr("app.main.check_database", lambda: True)
+
+    assert client.get("/api/devices").status_code == 200
+    assert client.get("/api/devices").status_code == 200
+    blocked = client.get("/api/devices")
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) >= 1
+    assert client.get("/health").status_code == 200
+    assert client.get("/ready").status_code == 200
+    rate_limiter.reset()
