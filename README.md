@@ -16,6 +16,27 @@ This is a single-operator portfolio lab, not a hosted commercial service.
 Local and CI environments have been exercised; a remote production
 deployment and a high-availability SLA are not claimed.
 
+## Obsidian web workspace
+
+![InfraPulse Obsidian connected to the local Kubernetes lab](docs/images/obsidian-overview.png)
+
+A responsive React and TypeScript interface for inventory, authorized network
+discovery, service monitoring, device and service incidents, and scan history.
+
+The screenshot shows the actual API response from the local Kind lab, with a
+single fictional inventory device (192.0.2.17). The canvas is an illustrative
+inventory view, not a physical topology map.
+
+See the [device inventory](docs/images/obsidian-devices.png),
+[mobile layout](docs/images/obsidian-mobile.png), and
+[frontend setup and security boundaries](frontend/README.md).
+
+The optional Docker Compose frontend serves the application on
+http://127.0.0.1:8080. Helm integration is opt-in and requires an explicit
+frontend image reference. Browser tests use intercepted API responses;
+container smoke tests use an isolated fixture. The real local Kubernetes
+runtime and browser navigation were also verified without initiating scans.
+
 ## Live lab demonstration
 
 ![Swagger UI for InfraPulse 1.0.0, captured from the running local Kind deployment](docs/images/swagger-v1.png)
