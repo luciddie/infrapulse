@@ -45,3 +45,6 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 .audit-change{margin-top:10px;padding-top:8px;border-top:1px solid #ffffff10}
 .audit-change>span{margin-top:4px;color:#b9b9c3}
 .device-audit .actions{display:flex;flex-wrap:wrap;gap:8px}
+
+/* Keep every navigation entry reachable on shorter desktop viewports. */
+@media(min-width:651px){aside .brand,aside .side-status{flex-shrink:0}aside nav{min-height:0;overflow-y:auto;overflow-x:hidden;flex:0 1 auto;padding:2px 3px 4px;scroll-padding-block:4px}aside nav button{min-width:0;overflow-wrap:anywhere}aside nav button svg{flex-shrink:0}}
