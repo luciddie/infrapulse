@@ -14,6 +14,7 @@ RESOURCES = MappingProxyType({
     "system": ("system/resource", "version,uptime,cpu-load,total-memory,free-memory,board-name,architecture-name"),
     "identity": ("system/identity", "name"),
     "interfaces": ("interface", ".id,name,type,mac-address,running,disabled,comment"),
+    "interface_counters": ("interface", ".id,name,rx-byte,tx-byte,rx-error,tx-error,rx-drop,tx-drop"),
     "ethernet": ("interface/ethernet", ".id,name,mac-address,running,disabled"),
     "bridges": ("interface/bridge", ".id,name,mac-address,running,disabled,vlan-filtering"),
     "bridge_ports": ("interface/bridge/port", ".id,bridge,interface,pvid,disabled,inactive"),
