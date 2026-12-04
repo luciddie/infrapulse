@@ -18,4 +18,4 @@ from app.models.topology import NetworkInterface, NeighborObservation, Collectio
 
 from app.models.interface_sample import InterfaceSample
 
-from app.models.port_alert import PortAlertRuleRecord, PortIncident
+from app.models.port_alert import PortAlertRuleRecord, PortIncident, PortNotification
