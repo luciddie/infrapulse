@@ -59,3 +59,11 @@ navigation. No actual scan was initiated during these tests.
   layout, scan state and selected interface, uncertain submission outcomes,
   inventory pagination, scan results, health charts and incident filtering.
   Scan requests in these tests are intercepted; no real network is scanned.
+
+## Workspace features in v1.5.0
+
+- Events: filtered, paginated discovery and monitoring timeline.
+- Device inspector: stable UID, IP history and network events alongside metadata audit.
+- Conflicts: read-only IP conflict observations.
+- Assets: inventory reports, group creation and confirmed bulk changes by explicit device IDs.
+- Browser tests intercept API requests. Group deletion and removal of membership are API-only; bulk blank metadata fields are not cleared.

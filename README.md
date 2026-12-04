@@ -57,12 +57,22 @@ Existing screenshots show the earlier Obsidian workspace.
 - Parameterized Ansible security settings (`env.j2`), fail-closed Grafana admin password (`GF_SECURITY_ADMIN_PASSWORD`), and client-side `AbortController` protection in `DeviceEditor`.
 - See [SECURITY.md](SECURITY.md), [threat model](docs/threat-model.md), and [audit design](docs/audit-design.md).
 
+## Device identity and change detection (v1.5.0)
+
+- Stable device UUID, conservative MAC-based identity matching and IP history.
+- IP conflict observations, device groups, tags and site-aware inventory.
+- Transactional discovery and monitoring events with filtered, paginated REST endpoints.
+- Obsidian Events, Conflicts and Assets views, per-device network history and confirmed bulk updates.
+- Inventory identity is heuristic, not proof of physical identity. Port changes and automatic topology are not tracked.
+
+See [management API](docs/infrastructure-management.md) for operational limits.
+
 ## Live lab demonstration
 
 ![Swagger UI for InfraPulse 1.0.0, captured from the running local Kind deployment](docs/images/swagger-v1.png)
 
 Actual local Kubernetes lab, not a production deployment or a mockup. The
-OpenAPI specification contains 24 paths. See the [demonstration and verified
+historical OpenAPI specification contained 24 paths. See the [demonstration and verified
 upgrade case](docs/demo.md) for runtime evidence and CI links.
 
 ## Architecture
@@ -199,7 +209,7 @@ docs/                Architecture and operator runbooks
 - Docker bridge discovery cannot discover physical LAN MAC addresses
   beyond the container network. Scan only networks you administer.
 - Single-process scheduler; no distributed job coordination or HA database.
-- No per-user RBAC, rate limiting, persistent notification retry queue
+- No per-user RBAC, persistent notification retry queue
   or public production security guarantee.
 - Trivy blocks fixable high/critical findings; unfixed findings remain
   visible in reports.
