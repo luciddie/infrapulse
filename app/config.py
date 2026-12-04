@@ -47,6 +47,9 @@ class Settings(BaseSettings):
 
     collection_profiles_json: SecretStr = SecretStr('{"enabled":false}')
 
+    port_alerts_enabled: bool = False
+    port_alert_notifications_enabled: bool = False
+
     monitoring_enabled: bool = False
     monitoring_interval: int = Field(default=60, ge=1)
     monitoring_workers: int = Field(default=4, ge=1, le=16)
