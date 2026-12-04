@@ -3,10 +3,10 @@ import {createRoot} from 'react-dom/client';
 import {Activity, Radar, ArrowUpRight, Check, CircleAlert, LayoutDashboard, Network, Search, Server, Settings, RefreshCw, Shield, X, Laptop, Clock} from 'lucide-react';
 import './style.css';
 
-type Metadata={display_name:string|null;category:string|null;location:string|null;floor:string|null;zone:string|null;asset_tag:string|null;notes:string|null};
+type Metadata={site:string|null;display_name:string|null;category:string|null;location:string|null;floor:string|null;zone:string|null;asset_tag:string|null;notes:string|null};
 type Device=Partial<Metadata>&{id:number;device_uid?:string;ip_address:string;hostname:string|null;vendor:string|null;mac_address:string|null;status:string;last_seen:string|null;first_seen?:string|null;created_at?:string|null;updated_at?:string|null};
 type Inventory={total:number;devices:Device[]};
-type Page='Overview'|'Devices'|'Discovery'|'Monitoring'|'Incidents'|'History'|'Events'|'Settings';
+type Page='Overview'|'Devices'|'Discovery'|'Monitoring'|'Incidents'|'History'|'Events'|'Assets'|'Conflicts'|'Settings';
 type Summary={total:number;online:number;offline:number;unknown:number};
 type State={inventory:Inventory;ready:boolean;summary:Summary|null};
 async function request<T>(path:string,key:string,signal:AbortSignal):Promise<T>{
@@ -91,7 +91,7 @@ function App(){
  const monitorDevices=monitorDevice&&!devices.some(d=>d.id===monitorDevice.id)?[monitorDevice,...devices]:devices;
  const display=(v:number)=>data?String(v):'-';
  const open=(p:typeof page)=>{setPage(p);setSelected(null);};
- return <div className="shell"><aside><div className="brand"><div className="mark"><Activity size={26}/></div><div><strong>InfraPulse</strong><small>Infrastructure Intelligence</small></div></div><nav aria-label="Main navigation">{([{label:'Overview',Icon:LayoutDashboard},{label:'Devices',Icon:Server},{label:'Discovery',Icon:Radar},{label:'Monitoring',Icon:Activity},{label:'Incidents',Icon:CircleAlert},{label:'History',Icon:Clock},{label:'Events',Icon:Activity},{label:'Settings',Icon:Settings}] as const).map(({label,Icon})=><button key={label} aria-current={page===label?'page':undefined} className={page===label?'active':''} onClick={()=>open(label)}><Icon size={20}/>{label}</button>)}</nav><div className="side-status"><i className={data?.ready?'dot good':'dot'}/><div><strong>{data?.ready?'API connected':loading?'Connecting...':'Not connected'}</strong><small>Local infrastructure</small></div></div></aside>
+ return <div className="shell"><aside><div className="brand"><div className="mark"><Activity size={26}/></div><div><strong>InfraPulse</strong><small>Infrastructure Intelligence</small></div></div><nav aria-label="Main navigation">{([{label:'Overview',Icon:LayoutDashboard},{label:'Devices',Icon:Server},{label:'Discovery',Icon:Radar},{label:'Monitoring',Icon:Activity},{label:'Incidents',Icon:CircleAlert},{label:'History',Icon:Clock},{label:'Events',Icon:Activity},{label:'Assets',Icon:Server},{label:'Conflicts',Icon:CircleAlert},{label:'Settings',Icon:Settings}] as const).map(({label,Icon})=><button key={label} aria-current={page===label?'page':undefined} className={page===label?'active':''} onClick={()=>open(label)}><Icon size={20}/>{label}</button>)}</nav><div className="side-status"><i className={data?.ready?'dot good':'dot'}/><div><strong>{data?.ready?'API connected':loading?'Connecting...':'Not connected'}</strong><small>Local infrastructure</small></div></div></aside>
  <main><header><label className="search"><Search size={18}/><input aria-label="Search all devices" maxLength={255} placeholder="Search devices, IP, vendors..." value={query} onChange={e=>{setQuery(e.target.value);setInventoryPage(0);setSelected(null);setPage('Devices')}}/></label><button className="icon-btn" aria-label="Refresh data" onClick={()=>{setInventoryPage(0);setRevision(n=>n+1)}}><RefreshCw size={18}/></button><button className="avatar" aria-label="Connection settings" onClick={()=>open('Settings')}><Shield size={18}/></button></header>
  {error&&<div role="alert" className="notice"><CircleAlert size={20}/><span>{error}. Check the local API connection or enter an API key in Settings.</span><button onClick={()=>open('Settings')}>Settings</button></div>}
  {loading&&<p role="status" className="muted">Connecting to infrastructure...</p>}
@@ -102,6 +102,8 @@ function App(){
  {page==='Devices'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / INVENTORY</span><h1>Devices</h1><p>{inventory?`${filteredTotal} matching devices / server-side search`:inventoryBusy?'Loading inventory...':'Inventory unavailable.'}</p></div><div className="panel inventory-tools"><label>Status<select aria-label="Filter device status" value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setInventoryPage(0);setSelected(null)}}><option value="all">All statuses</option><option value="online">Online</option><option value="offline">Offline</option><option value="unknown">Unknown</option></select></label><label>Sort by<select aria-label="Sort devices" value={sortBy} onChange={e=>{setSortBy(e.target.value);setInventoryPage(0);setSelected(null)}}><option value="ip">IP address</option><option value="hostname">Hostname</option><option value="vendor">Vendor</option><option value="recent">Last seen</option></select></label><label>Per page<select aria-label="Devices per page" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setInventoryPage(0);setSelected(null)}}><option value={12}>12</option><option value={24}>24</option><option value={48}>48</option></select></label><button onClick={()=>{setQuery('');setStatusFilter('all');setSortBy('ip');setInventoryPage(0)}}>Reset filters</button></div><InventoryExport apiKey={key} query={query} status={statusFilter}/>{inventoryError&&<p role="alert" className="notice">{inventoryError}</p>}{inventoryBusy&&<p role="status">Loading devices...</p>}<div className="device-grid">{visibleDevices.map(d=><button className="panel device" key={d.id} onClick={()=>setSelected(d)}><Server size={26}/><strong>{d.display_name||d.hostname||d.ip_address}</strong><span>{d.ip_address}</span><small>{d.vendor??'Unknown vendor'}</small>{d.category&&<small>{d.category}</small>}{d.location&&<small>{d.location}</small>}<span className={d.status==='online'?'green':d.status==='offline'?'red':''}>{d.status}</span></button>)}</div>{!inventoryBusy&&!inventoryError&&inventory&&filteredTotal===0&&<p className="empty panel">No matching devices.</p>}{!inventoryBusy&&inventory&&filteredTotal>0&&<div className="panel pagination"><span aria-live="polite">Showing {currentPage*pageSize+1}-{Math.min(currentPage*pageSize+visibleDevices.length,filteredTotal)} of {filteredTotal} matching devices</span><div className="actions"><button disabled={currentPage===0} onClick={()=>setInventoryPage(currentPage-1)}>Previous</button><span>Page {currentPage+1} of {pageCount}</span><button disabled={currentPage>=pageCount-1} onClick={()=>setInventoryPage(currentPage+1)}>Next</button></div></div>}</section>}
  {(['Discovery','Monitoring','Incidents','History'] as Page[]).includes(page)&&<Workspace key={page} page={page} apiKey={key} devices={monitorDevices} revision={revision} initialDeviceId={monitorDevice?String(monitorDevice.id):''} scanId={scanId} scanStatus={scanStatus} submitting={submitting} scanError={scanError} uncertain={uncertain} submitScan={submitScan} retryStatus={()=>setPollRevision(n=>n+1)} clearScan={()=>{setScanId('');setScanStatus(null);setScanError('')}} acknowledge={()=>{setUncertain(false);setScanError('')}}/>}
  {page==='Events'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / EVENTS</span><h1>Events</h1><p>Recorded network and availability changes</p></div><EventTimeline apiKey={key} revision={revision}/></section>}
+ {page==='Assets'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / ASSETS</span><h1>Assets</h1><p>Inventory groups and site distribution</p></div><AssetOverview apiKey={key} revision={revision}/></section>}
+ {page==='Conflicts'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / CONFLICTS</span><h1>IP conflicts</h1><p>Conflicting network identity observations</p></div><ConflictCenter apiKey={key} revision={revision}/></section>}
  {page==='Settings'&&<section><div className="hero"><span className="eyebrow">SYSTEM / CONNECTION</span><h1>Settings</h1><p>Local API connection</p></div><form className="panel settings" onSubmit={e=>{e.preventDefault();setSelected(null);setMonitorDevice(null);setKey(draft);setDraft('');setRevision(n=>n+1);}}><h2>API authentication</h2><p>Optional API key. Kept only in memory until the page is reloaded; not stored in browser storage.</p><label>API key<input type="password" autoComplete="off" value={draft} onChange={e=>setDraft(e.target.value)}/></label><div className="actions"><button type="submit">Apply key</button><button type="button" onClick={()=>{setSelected(null);setMonitorDevice(null);setKey('');setDraft('');setRevision(n=>n+1)}}>Clear key</button></div></form></section>}
  {selected&&<section className="inspector panel" aria-label="Device details"><div className="panel-head"><h2>Device details</h2><button aria-label="Close details" onClick={()=>setSelected(null)}><X size={19}/></button></div><Server size={32}/><h2>{selected.display_name||selected.hostname||selected.ip_address}</h2><dl>{Object.entries({'Device UID':selected.device_uid,'IP address':selected.ip_address,'Hostname':selected.hostname,'MAC':selected.mac_address,'Vendor':selected.vendor,'Status':selected.status,'First seen':selected.first_seen,'Last seen':selected.last_seen,'Updated':selected.updated_at}).map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v??'Unknown'}</dd></React.Fragment>)}</dl><DeviceEditor key={`editor-${selected.id}`} device={selected} apiKey={key} onSaved={metadataSaved}/><DeviceAuditHistory key={`audit-${selected.id}`} deviceId={selected.id} apiKey={key} revision={revision}/><DeviceNetworkHistory key={`network-${selected.id}`} deviceId={selected.id} apiKey={key} revision={revision}/><button className="detail-action" onClick={()=>{setMonitorDevice(selected);open('Monitoring')}}>View health history</button></section>}
  <footer>InfraPulse  /  Obsidian workspace <span>Local workspace</span></footer></main></div>
@@ -237,7 +239,7 @@ function NetworkProfiles({apiKey,onUse}:{apiKey:string;onUse:(p:NetworkProfile)=
 }
 const metadataFields=[
  ['display_name','Display name',255],['category','Category',80],
- ['location','Location',255],['floor','Floor',40],['zone','Zone',120],
+ ['site','Site',120],['location','Location',255],['floor','Floor',40],['zone','Zone',120],
  ['asset_tag','Asset tag',120],['notes','Notes',4000],
 ] as const;
 function DeviceEditor({device,apiKey,onSaved}:{device:Device;apiKey:string;onSaved:(d:Device)=>void}){
@@ -350,6 +352,45 @@ function DeviceNetworkHistory({deviceId,apiKey,revision}:{deviceId:number;apiKey
   return()=>c.abort();
  },[open,deviceId,apiKey,revision,offset,retry]);
  return <section className="device-audit"><h3>Network history</h3><button className="detail-action" aria-expanded={open} onClick={()=>{setOffset(0);setOpen(v=>!v)}}>{open?'Hide network history':'Show network history'}</button>{open&&<><h3>IP history</h3>{busy&&<p role="status">Loading IP history...</p>}{problem&&<div><p role="alert">{problem}</p><button onClick={()=>setRetry(n=>n+1)}>Retry IP history</button></div>}{result&&<><p>{result.total} IP records</p>{result.entries.map(entry=><article className="audit-entry" key={entry.id}><strong>{entry.ip_address} {entry.is_current?'(current)':''}</strong><small>{entry.mac_address??'Unknown MAC'}</small><small>First seen: {new Date(entry.first_seen).toLocaleString()}</small><small>Last seen: {new Date(entry.last_seen).toLocaleString()}</small></article>)}<div className="actions"><button disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-limit))}>Previous IP records</button><button disabled={offset+limit>=result.total} onClick={()=>setOffset(n=>n+limit)}>Next IP records</button></div></>}<EventTimeline deviceId={deviceId} apiKey={apiKey} revision={revision}/></>}</section>
+}
+
+
+type Conflict={id:number;ip_address:string;observed_macs:string[];device_ids:number[];status:string;detected_at:string;last_seen_at:string};
+function ConflictCenter({apiKey,revision}:{apiKey:string;revision:number}){
+ const [status,setStatus]=useState('open');
+ const [offset,setOffset]=useState(0);
+ const [result,setResult]=useState<{total:number;conflicts:Conflict[]}|null>(null);
+ const [busy,setBusy]=useState(true);
+ const [problem,setProblem]=useState('');
+ const [retry,setRetry]=useState(0);
+ const limit=20;
+ useEffect(()=>{
+  const c=new AbortController();setBusy(true);setResult(null);setProblem('');
+  const params=new URLSearchParams({status,limit:String(limit),offset:String(offset)});
+  request<{total:number;conflicts:Conflict[]}>('/api/ip-conflicts?'+params,apiKey,c.signal)
+  .then(x=>{if(!c.signal.aborted)setResult(x)}).catch(e=>{if(!c.signal.aborted)setProblem(e.message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});
+  return()=>c.abort();
+ },[apiKey,revision,status,offset,retry]);
+ return <section className="panel workspace-table"><h2>Conflict center</h2><label>Status<select aria-label="Filter conflict status" value={status} onChange={e=>{setStatus(e.target.value);setOffset(0)}}><option value="open">Open</option><option value="resolved">Resolved</option></select></label>
+ {busy&&<p role="status">Loading conflicts...</p>}{problem&&<div><p role="alert">{problem}</p><button onClick={()=>setRetry(n=>n+1)}>Retry conflicts</button></div>}
+ {result&&<><p>{result.total} conflicts</p>{result.conflicts.length===0&&<p>No conflicts on this page.</p>}{result.conflicts.map(c=><article key={c.id} className="audit-entry"><strong className={c.status==='open'?'red':''}>{c.ip_address} / {c.status}</strong><small>Detected: {new Date(c.detected_at).toLocaleString()}</small><small>Last seen: {new Date(c.last_seen_at).toLocaleString()}</small><div className="audit-change"><strong>Observed MAC addresses</strong>{c.observed_macs.map(mac=><span key={mac}>{mac}</span>)}</div><div className="audit-change"><strong>Related devices</strong><span>{c.device_ids.join(', ')}</span></div></article>)}<div className="actions"><button disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-limit))}>Previous conflicts</button><button disabled={offset+limit>=result.total} onClick={()=>setOffset(n=>n+limit)}>Next conflicts</button></div></>}
+ <p className="muted">An observation is not proof of device replacement. Investigate before changing inventory.</p></section>
+}
+type AssetGroup={id:number;name:string;description:string|null;device_count:number};
+type AssetReport={total_devices:number;open_ip_conflicts:number;by_status:Record<string,number>;by_category:{category:string;count:number}[];by_site:{site:string;count:number}[];by_group:{id:number;name:string;count:number}[]};
+function AssetOverview({apiKey,revision}:{apiKey:string;revision:number}){
+ const [data,setData]=useState<{groups:AssetGroup[];report:AssetReport}|null>(null);
+ const [busy,setBusy]=useState(true);
+ const [problem,setProblem]=useState('');
+ const [retry,setRetry]=useState(0);
+ useEffect(()=>{
+  const c=new AbortController();setData(null);setBusy(true);setProblem('');
+  Promise.all([request<{groups:AssetGroup[]}>('/api/groups',apiKey,c.signal),request<AssetReport>('/api/inventory/report',apiKey,c.signal)])
+  .then(([groups,report])=>{if(!c.signal.aborted)setData({groups:groups.groups,report})}).catch(e=>{if(!c.signal.aborted)setProblem(e.message)}).finally(()=>{if(!c.signal.aborted)setBusy(false)});
+  return()=>c.abort();
+ },[apiKey,revision,retry]);
+ return <section className="panel workspace-table"><h2>Asset inventory</h2>{busy&&<p role="status">Loading assets...</p>}{problem&&<div><p role="alert">{problem}</p><button onClick={()=>setRetry(n=>n+1)}>Retry assets</button></div>}
+ {data&&<><p>{data.report.total_devices} devices / {data.report.open_ip_conflicts} open IP conflicts</p><h3>Sites</h3>{data.report.by_site.map((row,i)=><div className="audit-entry" key={i}>{row.site}: {row.count}</div>)}<h3>Categories</h3>{data.report.by_category.map((row,i)=><div className="audit-entry" key={i}>{row.category}: {row.count}</div>)}<h3>Device groups</h3>{data.groups.length===0&&<p>No groups yet.</p>}{data.groups.map(group=><article key={group.id} className="audit-entry"><strong>{group.name}</strong><small>{group.description??'No description'}</small><span>{group.device_count} devices</span></article>)}</>}</section>
 }
 
 function HealthSummary({checks}:{checks:RecordRow[]}){
