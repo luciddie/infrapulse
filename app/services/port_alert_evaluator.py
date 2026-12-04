@@ -11,6 +11,7 @@ from app.models.topology import NetworkInterface
 from app.models.port_alert import PortAlertRuleRecord
 from app.repositories.port_alerts import lock_rule, rule_definition, get_open_incident, apply_decision
 from app.services.port_alert_engine import evaluate
+from app.services.port_notification_outbox import enqueue
 
 logger = logging.getLogger("infrapulse.port_alerts")
 MAX_RULES = 256
@@ -50,7 +51,10 @@ def evaluate_rule(db, rule_id, *, now):
     decision = evaluate(rule, list(reversed(rows)),
                         incident_open=get_open_incident(db, rule_id) is not None,
                         cursor=row.cursor_at)
-    return apply_decision(db, rule_id, decision, expected_cursor=row.cursor_at)
+    incident = apply_decision(db, rule_id, decision, expected_cursor=row.cursor_at)
+    if incident is not None:
+        enqueue(db, rule, incident, now=now)
+    return incident
 
 
 def evaluate_port_alerts(*, can_dispatch=lambda: True, stop_event=None):
