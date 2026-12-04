@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 - Device Identity and Network Intelligence
+
+- Stable device UUIDs, conservative MAC matching, IP history and IP conflict observations (#35).
+- Groups, tags, site-aware inventory, reports and confirmed bulk asset updates (#35).
+- Transactional discovery and monitoring events, filtered timeline API and regression tests (#36).
+- Obsidian Events, Conflicts and Assets views, per-device network history, group creation and bulk operations; browser regression tests (#37).
+- Database migrations `c3b4d5e6f7a8` and `d4e5f6a7b8c9`; back up before upgrade. No historical event backfill or automatic port-change detection.
+- Synchronize application, frontend and Helm versions to 1.5.0.
+
 ## 1.4.0 - Security and Reliability Hardening
 
 - Enforce fail-closed API authentication in `ENVIRONMENT=production`, add configurable sliding-window rate limiting (`/api/*`), TLS-capable Helm Ingress, and parameterize Ansible security & Grafana admin password configuration.
