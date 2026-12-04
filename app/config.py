@@ -47,6 +47,7 @@ class Settings(BaseSettings):
 
     collection_profiles_json: SecretStr = SecretStr('{"enabled":false}')
 
+    backup_profiles_json: SecretStr = SecretStr('{"enabled":false}')
     backup_keyring_json: SecretStr | None = None
 
     port_alerts_enabled: bool = False
