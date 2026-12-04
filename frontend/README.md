@@ -67,3 +67,11 @@ navigation. No actual scan was initiated during these tests.
 - Conflicts: read-only IP conflict observations.
 - Assets: inventory reports, group creation and confirmed bulk changes by explicit device IDs.
 - Browser tests intercept API requests. Group deletion and removal of membership are API-only; bulk blank metadata fields are not cleared.
+
+## Workspace features in v1.6.0
+
+- Topology: paginated evidence graph, zoom/pan, filters and device/link details.
+- Interface inspector: recorded status and port monitoring on demand.
+- Port history: RX/TX rates, utilization when known, exact raw byte counters, missing-data and quality indicators, recent observed transitions.
+- Refresh reads stored observations; it does not initiate a network poll. Filters are page-local, and the graph is not proof of physical cabling.
+- See [port monitoring](../docs/port-monitoring.md) for collection prerequisites and limitations.
