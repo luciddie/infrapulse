@@ -55,6 +55,8 @@ def test_shutdown_releases_leadership(monkeypatch):
         finally:
             exited.set()
 
+    monkeypatch.setattr(lifecycle.settings, "api_auth_enabled", True)
+    monkeypatch.setattr(lifecycle.settings, "network_policy_enabled", True)
     monkeypatch.setattr(lifecycle, "CollectionEngine", FakeEngine)
     scheduler = CollectionScheduler(leadership=leadership)
     scheduler.start('{"enabled":false}', environ={})
