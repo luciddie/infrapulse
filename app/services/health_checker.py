@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.security import enforce_network_policy
 from app.models.device import Device
+from app.services.change_detection import record_changes, snapshot
 
 from app.metrics import (
     record_check,
@@ -60,13 +61,18 @@ def check_device(device_id: int) -> dict:
         if device is None:
             raise ValueError("Device not found")
 
+        if device.ip_address != ip_address:
+            raise ValueError("Device IP changed during health check; retry")
+
         check = create_health_check(
             db,
             device_id,
             result
         )
 
+        before = snapshot(device)
         device.status = result["status"]
+        record_changes(db, device, before, "monitoring")
 
         incident_event = process_health_check(
             db,
