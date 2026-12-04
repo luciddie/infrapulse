@@ -110,6 +110,7 @@ def test_collection_metrics_bounded_labels():
 
 
 def test_enabled_requires_security_controls(monkeypatch):
+    import json
     import pytest
     from app.services import collection_lifecycle as lifecycle
 
@@ -119,13 +120,19 @@ def test_enabled_requires_security_controls(monkeypatch):
         def __init__(self, *args, **kwargs):
             pass
 
+    raw = json.dumps({"enabled": True, "targets": [{
+        "device_uid": "12345678-1234-4234-8234-123456789abc",
+        "expected_ip": "192.0.2.10",
+        "collector": "snmp",
+        "secret_ref": "INFRAPULSE_COLLECTION_SECRET_LAB",
+    }]})
     monkeypatch.setattr(lifecycle, "CollectionEngine", FakeEngine)
     monkeypatch.setattr(lifecycle.settings, "api_auth_enabled", False)
     monkeypatch.setattr(lifecycle.settings, "network_policy_enabled", False)
     scheduler = CollectionScheduler()
     with pytest.raises(ValueError, match="API authentication"):
-        scheduler.start('{"enabled":true}')
+        scheduler.start(raw)
     monkeypatch.setattr(lifecycle.settings, "api_auth_enabled", True)
     with pytest.raises(ValueError, match="network policy"):
-        scheduler.start('{"enabled":true}')
+        scheduler.start(raw)
     assert scheduler.thread is None
