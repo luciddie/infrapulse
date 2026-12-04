@@ -15,3 +15,5 @@ from app.models.network_profile import NetworkProfile
 from app.models.device_event import DeviceEvent
 
 from app.models.topology import NetworkInterface, NeighborObservation, CollectionRun
+
+from app.models.interface_sample import InterfaceSample

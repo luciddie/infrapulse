@@ -18,6 +18,11 @@ INTERFACE_OIDS = MappingProxyType({
     "ifName": "1.3.6.1.2.1.31.1.1.1.1",
     "ifHighSpeed": "1.3.6.1.2.1.31.1.1.1.15",
     "ifAlias": "1.3.6.1.2.1.31.1.1.1.18",
+    "ifInDiscards": "1.3.6.1.2.1.2.2.1.13",
+    "ifInErrors": "1.3.6.1.2.1.2.2.1.14",
+    "ifOutDiscards": "1.3.6.1.2.1.2.2.1.19",
+    "ifOutErrors": "1.3.6.1.2.1.2.2.1.20",
+    "ifCounterDiscontinuityTime": "1.3.6.1.2.1.31.1.1.1.19",
     "ifHCInOctets": "1.3.6.1.2.1.31.1.1.1.6",
     "ifHCOutOctets": "1.3.6.1.2.1.31.1.1.1.10",
 })

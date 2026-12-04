@@ -1,5 +1,6 @@
 """Read-only topology evidence API. No network I/O."""
-from datetime import datetime, timezone
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func
@@ -7,6 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.device import Device
+from app.models.interface_sample import InterfaceSample
+from app.services.traffic_rates import TrafficRates, calculate_rates
+from app.services.port_events import detect_transition, flap_count, port_events
 from app.models.topology import NetworkInterface, NeighborObservation, CollectionRun
 
 from app.services.topology_graph import project_links
@@ -147,4 +151,76 @@ def topology_graph(
             for device in devices
         ],
         "links": page,
+    }
+
+
+_COUNTER_FIELDS = "rx_bytes tx_bytes rx_errors tx_errors rx_discards tx_discards"
+_SAMPLE_FIELDS = "id interface_id collected_at interface_name mac_address admin_status oper_status speed_bps uptime_ticks counter_discontinuity"
+
+
+@router.get("/interfaces/{interface_id}/history")
+def interface_history(
+    interface_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Newest first; include one predecessor for rates at page boundaries."""
+    interface = db.get(NetworkInterface, interface_id)
+    if interface is None:
+        raise HTTPException(status_code=404, detail="Interface not found")
+    condition = InterfaceSample.interface_id == interface_id
+    total = db.scalar(select(func.count(InterfaceSample.id)).where(condition)) or 0
+    rows = db.scalars(
+        select(InterfaceSample).where(condition)
+        .order_by(InterfaceSample.collected_at.desc()).offset(offset).limit(limit + 1)
+    ).all()
+    samples = []
+    for index, row in enumerate(rows[:limit]):
+        previous = rows[index + 1] if index + 1 < len(rows) else None
+        rates = calculate_rates(previous, row) if previous is not None else TrafficRates(quality="no_baseline")
+        event = detect_transition(previous, row) if previous is not None else None
+        samples.append({
+            **_fields(row, _SAMPLE_FIELDS),
+            **{name: str(int(value)) if value is not None else None
+               for name, value in _fields(row, _COUNTER_FIELDS).items()},
+            "rates": asdict(rates),
+            "event": asdict(event) if event is not None else None,
+        })
+    return {
+        "interface": _fields(interface, "id device_id collector interface_key name admin_status oper_status speed_bps last_seen"),
+        "total": total, "limit": limit, "offset": offset, "samples": samples,
+    }
+
+
+@router.get("/interfaces/{interface_id}/port-events")
+def interface_port_events(
+    interface_id: int,
+    window_seconds: int = Query(default=600, ge=1, le=86400),
+    db: Session = Depends(get_db),
+):
+    """Bounded recent transitions; reject oversize windows rather than undercount."""
+    if db.get(NetworkInterface, interface_id) is None:
+        raise HTTPException(status_code=404, detail="Interface not found")
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(seconds=window_seconds)
+    condition = InterfaceSample.interface_id == interface_id
+    rows = db.scalars(
+        select(InterfaceSample).where(
+            condition, InterfaceSample.collected_at > cutoff,
+            InterfaceSample.collected_at <= now,
+        ).order_by(InterfaceSample.collected_at).limit(10001)
+    ).all()
+    if len(rows) > 10000:
+        raise HTTPException(status_code=413, detail="Too many samples; narrow event window")
+    baseline = db.scalar(
+        select(InterfaceSample).where(condition, InterfaceSample.collected_at <= cutoff)
+        .order_by(InterfaceSample.collected_at.desc()).limit(1)
+    )
+    events = port_events(([baseline] if baseline is not None else []) + rows)
+    return {
+        "interface_id": interface_id, "observed_at": now, "window_seconds": window_seconds,
+        "sample_count": len(rows),
+        "transition_count": flap_count(events, interface_id=interface_id, as_of=now, window_seconds=window_seconds),
+        "events": [asdict(event) for event in reversed(events)],
     }

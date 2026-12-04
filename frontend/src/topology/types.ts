@@ -55,3 +55,46 @@ export interface InterfacePage {
   offset: number;
   interfaces: InterfaceRow[];
 }
+
+export interface PortEvent {
+  interface_id: number;
+  observed_at: string;
+  previous_status: string;
+  current_status: string;
+  event_type: 'link_up' | 'link_down';
+}
+export interface TrafficRates {
+  interval_seconds: number | null;
+  quality: string;
+  rx_bps: number | null;
+  tx_bps: number | null;
+  rx_utilization_percent: number | null;
+  tx_utilization_percent: number | null;
+  rx_errors_per_second: number | null;
+  tx_errors_per_second: number | null;
+  rx_discards_per_second: number | null;
+  tx_discards_per_second: number | null;
+}
+export interface PortSample {
+  id: number;
+  collected_at: string;
+  admin_status: string;
+  oper_status: string;
+  rx_bytes: string | null;
+  tx_bytes: string | null;
+  rates: TrafficRates;
+  event: PortEvent | null;
+}
+export interface PortHistory {
+  total: number;
+  limit: number;
+  offset: number;
+  samples: PortSample[];
+}
+export interface PortEvents {
+  observed_at: string;
+  window_seconds: number;
+  sample_count: number;
+  transition_count: number;
+  events: PortEvent[];
+}

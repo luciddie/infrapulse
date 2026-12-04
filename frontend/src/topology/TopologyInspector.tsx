@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import {PortDashboard} from './PortDashboard';
 import {fetchInterfacePage, PAGE_SIZE} from './api';
 import type {InterfacePage, TopologyLink} from './types';
 import type {LayoutNode} from './layout';
@@ -16,6 +17,7 @@ function InterfaceList({deviceId,apiKey,revision}:{
   deviceId:number; apiKey:string; revision:number;
 }) {
   const [offset,setOffset]=useState(0);
+  const [selectedPort,setSelectedPort]=useState<number|null>(null);
   const [retry,setRetry]=useState(0);
   const [result,setResult]=useState<{offset:number; key:string; revision:number; retry:number; data:InterfacePage|null; error:string}|null>(null);
   useEffect(()=>{
@@ -44,11 +46,13 @@ function InterfaceList({deviceId,apiKey,revision}:{
           ['Collector',port.collector],['Interface key',port.interface_key],['Description',port.description],
           ['First seen',port.first_seen],['Last seen',port.last_seen],
         ]}/>
+        <button aria-expanded={selectedPort===port.id} onClick={()=>setSelectedPort(id=>id===port.id?null:port.id)}>{selectedPort===port.id?'Hide port monitoring':'View port monitoring'}</button>
+        {selectedPort===port.id&&<PortDashboard key={port.id} interfaceId={port.id} apiKey={apiKey} revision={revision}/>}
       </details>)}
       <div className="topology-controls">
-        <button disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-PAGE_SIZE))}>Previous interfaces</button>
+        <button disabled={offset===0} onClick={()=>{setSelectedPort(null);setOffset(n=>Math.max(0,n-PAGE_SIZE));}}>Previous interfaces</button>
         <span>Page {Math.floor(offset/PAGE_SIZE)+1}</span>
-        <button disabled={offset+PAGE_SIZE>=data.total} onClick={()=>setOffset(n=>n+PAGE_SIZE)}>Next interfaces</button>
+        <button disabled={offset+PAGE_SIZE>=data.total} onClick={()=>{setSelectedPort(null);setOffset(n=>n+PAGE_SIZE);}}>Next interfaces</button>
       </div>
     </>}
     {!data && offset>0 && <button onClick={()=>setOffset(0)}>First page</button>}

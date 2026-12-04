@@ -5,6 +5,7 @@ from threading import Lock
 
 from app.database import SessionLocal
 from app.models.device import Device
+from app.repositories.interface_samples import record_interface_sample
 from app.repositories.topology import lock_target, record_collection, upsert_interface
 from app.services.snmp.collector import collect, DiscoveryResult
 from app.services.snmp.config import SnmpConfig
@@ -41,11 +42,20 @@ def _persist(device_id, uid, ip, config, result):
         # Conservative initial policy: only complete successful snapshots
         # update interfaces. Partial/error runs are recorded without mutations.
         rows = result.interfaces if result.outcome == "success" else ()
+        counters = {item.interface_key: item for item in result.counters}
         for row in rows:
-            upsert_interface(
+            interface = upsert_interface(
                 db, device_id=device_id, collector="snmp",
                 observed_at=result.started_at, **asdict(row),
             )
+            metrics = counters.get(row.interface_key)
+            if metrics is not None:
+                values = asdict(metrics)
+                values.pop("interface_key")
+                record_interface_sample(db, interface_id=interface.id, collected_at=result.started_at,
+                    interface_name=row.name, mac_address=row.mac_address, speed_bps=row.speed_bps,
+                    admin_status=row.admin_status, oper_status=row.oper_status,
+                    uptime_ticks=result.system.uptime_ticks, **values)
         run = record_collection(
             db, device_id=device_id, collector="snmp",
             started_at=result.started_at, finished_at=result.finished_at,
@@ -54,7 +64,7 @@ def _persist(device_id, uid, ip, config, result):
         return SavedDiscovery(run.id, len(rows), result)
 
 
-def discover_device(device_id: int, config: SnmpConfig) -> SavedDiscovery:
+def discover_device(device_id: int, config: SnmpConfig, *, include_counters: bool = False) -> SavedDiscovery:
     """Blocking operator entry point; call outside an active asyncio loop.
 
     No DB transaction spans network I/O. Failed persistence rolls back the
@@ -69,7 +79,7 @@ def discover_device(device_id: int, config: SnmpConfig) -> SavedDiscovery:
     try:
         uid, ip = _target(device_id)
         config.authorize_target(ip)
-        result = asyncio.run(collect(config, ip))
+        result = asyncio.run(collect(config, ip, include_counters=True) if include_counters else collect(config, ip))
         return _persist(device_id, uid, ip, config, result)
     finally:
         with _guard:

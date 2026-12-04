@@ -1,10 +1,12 @@
 """Explicit RouterOS snapshot collection and transactional persistence."""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from app.database import SessionLocal
+from app.repositories.interface_samples import record_interface_sample
+from app.services.routeros.counters import RouterCounters, normalize_counters
 from app.repositories.topology import lock_target, record_collection, upsert_interface, upsert_neighbor
 from app.services.snmp.service import _guard, _active, _target, CollectionBusy
 from app.services.routeros.config import RouterOsConfig
@@ -25,6 +27,7 @@ class RouterSnapshot:
     resources: SystemResources | None
     interfaces: InterfaceSnapshot | None
     neighbors: NeighborSnapshot | None
+    counters: tuple[RouterCounters, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -35,15 +38,18 @@ class SavedRouter:
     snapshot: RouterSnapshot
 
 
-async def collect_router(config: RouterOsConfig, target: str) -> RouterSnapshot:
+async def collect_router(config: RouterOsConfig, target: str, *, include_counters: bool = False) -> RouterSnapshot:
     config.authorize_target(target)
     started = datetime.now(timezone.utc)
     resources = interfaces = neighbors = None
+    counters = ()
     code = None
     try:
         async with open_client(config, target) as client:
             resources = await collect_resources(client)
             interfaces = await collect_interfaces(client)
+            if include_counters:
+                counters = normalize_counters(await client.read("interface_counters"), interfaces.interfaces)
             neighbors = await collect_neighbors(client, (row.name for row in interfaces.interfaces))
         if (not interfaces.interfaces or neighbors.rejected
                 or any(row.admin_status == "unknown" or row.oper_status == "unknown"
@@ -55,7 +61,7 @@ async def collect_router(config: RouterOsConfig, target: str) -> RouterSnapshot:
             code = "transport"
     outcome = "success" if code is None else "partial" if resources is not None else "error"
     return RouterSnapshot(started, datetime.now(timezone.utc), outcome, code,
-                          resources, interfaces, neighbors)
+                          resources, interfaces, neighbors, counters if outcome == "success" else ())
 
 
 def _persist(device_id, uid, ip, config, snapshot, freshness_seconds, expiry_seconds):
@@ -65,6 +71,9 @@ def _persist(device_id, uid, ip, config, snapshot, freshness_seconds, expiry_sec
         ports = {}
         submitted = 0
         if snapshot.outcome == "success":
+            counters = {item.interface_key: item for item in snapshot.counters}
+            uptime = snapshot.resources.uptime_seconds if snapshot.resources else None
+            ticks = uptime * 100 if uptime is not None and 0 <= uptime * 100 <= 2**32 - 1 else None
             for row in snapshot.interfaces.interfaces:
                 port = upsert_interface(
                     db, device_id=device_id, collector="routeros",
@@ -73,6 +82,14 @@ def _persist(device_id, uid, ip, config, snapshot, freshness_seconds, expiry_sec
                     admin_status=row.admin_status, oper_status=row.oper_status,
                     speed_bps=row.speed_bps, observed_at=snapshot.started_at,
                 )
+                metrics = counters.get(row.interface_key)
+                if metrics is not None:
+                    values = asdict(metrics)
+                    values.pop("interface_key")
+                    record_interface_sample(db, interface_id=port.id, collected_at=snapshot.started_at,
+                        interface_name=row.name, mac_address=row.mac_address, speed_bps=row.speed_bps,
+                        admin_status=row.admin_status, oper_status=row.oper_status,
+                        uptime_ticks=ticks, counter_discontinuity=None, **values)
                 if port.last_seen == snapshot.started_at:
                     ports[row.name] = port.id
             cutoff = snapshot.started_at - timedelta(seconds=freshness_seconds)
@@ -122,7 +139,8 @@ def _persist(device_id, uid, ip, config, snapshot, freshness_seconds, expiry_sec
 
 
 def discover_router(device_id: int, config: RouterOsConfig, *,
-                    freshness_seconds: int = 300, expiry_seconds: int = 300) -> SavedRouter:
+                    freshness_seconds: int = 300, expiry_seconds: int = 300,
+                    include_counters: bool = False) -> SavedRouter:
     """Explicit blocking collection; no network writes or automatic polling."""
     if not config.enabled:
         raise ValueError("RouterOS collection disabled")
@@ -136,7 +154,7 @@ def discover_router(device_id: int, config: RouterOsConfig, *,
     try:
         uid, ip = _target(device_id)
         config.authorize_target(ip)
-        snapshot = asyncio.run(collect_router(config, ip))
+        snapshot = asyncio.run(collect_router(config, ip, include_counters=True) if include_counters else collect_router(config, ip))
         return _persist(device_id, uid, ip, config, snapshot, freshness_seconds, expiry_seconds)
     finally:
         with _guard:
