@@ -21,3 +21,5 @@ from app.models.interface_sample import InterfaceSample
 from app.models.port_alert import PortAlertRuleRecord, PortIncident, PortNotification
 
 from app.models.configuration_backup import ConfigurationBackupAttempt, ConfigurationArchive
+
+from app.models.configuration_diff import ConfigurationDiffRecord, ConfigurationDriftNotification

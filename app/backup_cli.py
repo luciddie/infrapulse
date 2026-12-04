@@ -14,6 +14,7 @@ from app.database import SessionLocal
 from app.models.configuration_backup import ConfigurationArchive, ConfigurationBackupAttempt
 from app.repositories.configuration_backups import archive_metadata, archive_envelope
 from app.services.backup_crypto import decrypt_archive, load_keyring
+from app.services.archive_comparison import compare_archives
 
 
 def archive_view(row):
@@ -114,11 +115,19 @@ def parser():
             command.add_argument("--output", type=Path, required=True)
             command.add_argument("--allow-plaintext", action="store_true", required=True,
                                  help="Explicitly authorize a private plaintext file")
+    compare = commands.add_parser("compare", help="Compare two authenticated archives")
+    compare.add_argument("previous_uid", type=UUID)
+    compare.add_argument("current_uid", type=UUID)
+    compare.add_argument("--output", type=Path)
+    compare.add_argument("--allow-plaintext", action="store_true")
     return cli
 
 
 def main(argv=None):
-    args = parser().parse_args(argv)
+    cli = parser()
+    args = cli.parse_args(argv)
+    if args.command == "compare" and bool(args.output) != args.allow_plaintext:
+        cli.error("compare requires --output and --allow-plaintext together")
     try:
         with SessionLocal.begin() as db:
             db.execute(text("SET TRANSACTION READ ONLY"))
@@ -131,8 +140,20 @@ def main(argv=None):
             if settings.backup_keyring_json is None:
                 raise ValueError("Archive keyring required")
             keyring = load_keyring(settings.backup_keyring_json.get_secret_value())
-            payload = verified_payload(db, args.archive_uid, keyring)
-        if args.command == "export":
+            if args.command == "compare":
+                result = compare_archives(db, args.previous_uid, args.current_uid, keyring,
+                                          include_details=args.allow_plaintext)
+                payload = result.detail_bytes() if args.allow_plaintext else None
+            else:
+                payload = verified_payload(db, args.archive_uid, keyring)
+        if args.command == "compare":
+            if args.allow_plaintext:
+                export_private(args.output, payload)
+            print(json.dumps({"previous_archive_uid": str(args.previous_uid),
+                              "current_archive_uid": str(args.current_uid),
+                              "status": "changed" if result.changed else "unchanged",
+                              "totals": result.totals, "counts": result.counts}, indent=2))
+        elif args.command == "export":
             export_private(args.output, payload)
             print("Verified archive exported to private plaintext file.")
         else:

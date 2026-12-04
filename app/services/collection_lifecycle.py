@@ -11,6 +11,8 @@ from app.services.port_alert_evaluator import evaluate_port_alerts
 from app.services.port_notification_outbox import deliver_pending
 from app.services.backup_profiles import load_backup_profiles, resolve_backup_profiles
 from app.services.backup_scheduler import BackupScheduler
+from app.services.configuration_drift import DriftScheduler
+from app.services.drift_notification_outbox import deliver_pending as deliver_drift_pending
 from time import monotonic
 
 logger = logging.getLogger("infrapulse.collection")
@@ -41,14 +43,17 @@ class CollectionScheduler:
             targets, keyring = resolve_backup_profiles(
                 backup_profiles, settings.backup_keyring_json.get_secret_value()
                 if settings.backup_keyring_json else None, environ=environ)
+            if settings.configuration_drift_enabled and not backup_profiles.enabled:
+                raise ValueError("Configuration drift requires enabled backup scheduler")
             backup = BackupScheduler(targets, keyring)
+            drift = DriftScheduler(targets, keyring) if settings.configuration_drift_enabled else DriftScheduler()
             self.engine = engine
             COLLECTION_ENABLED.set(int(engine.enabled))
             COLLECTION_TARGETS.set(len(engine.status()))
             self._set_leader(False)
             if not engine.enabled:
                 return
-            self.thread = Thread(target=self._loop, args=(engine, backup),
+            self.thread = Thread(target=self._loop, args=(engine, backup, drift),
                                  name="infrapulse-collection", daemon=True)
             self.thread.start()
 
@@ -71,7 +76,7 @@ class CollectionScheduler:
                 "targets": engine.status() if engine else [],
             }
 
-    def _loop(self, engine, backup):
+    def _loop(self, engine, backup, drift):
         stop = engine.stop_event
         while not stop.is_set():
             try:
@@ -82,6 +87,7 @@ class CollectionScheduler:
                             self._set_leader(held)
                             return held
                         next_alert_evaluation = 0.0
+                        next_drift_delivery = 0.0
                         while not stop.is_set() and probe():
                             engine.run_due(can_dispatch=probe)
                             if not probe():
@@ -100,6 +106,16 @@ class CollectionScheduler:
                                 backup.run_due(can_dispatch=probe, stop_event=stop)
                             except Exception:
                                 logger.warning("Configuration backup unavailable")
+                            try:
+                                drift.run_due(can_dispatch=probe, stop_event=stop)
+                            except Exception:
+                                logger.warning("Configuration drift evaluation unavailable")
+                            if monotonic() >= next_drift_delivery:
+                                try:
+                                    deliver_drift_pending(can_dispatch=probe, stop_event=stop)
+                                except Exception:
+                                    logger.warning("Configuration drift notification delivery unavailable")
+                                next_drift_delivery = monotonic() + 30
                             delay = engine.seconds_until_due()
                             if stop.wait(min(5.0, max(0.1, delay if delay is not None else 5.0))):
                                 break

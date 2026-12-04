@@ -41,3 +41,7 @@ GET /api/configuration-backups/archives, /attempts, /summary and /archives/{arch
 ## Migration and validation
 
 Revision c9d0e1f2a3b4 introduces the archive and attempt tables. Downgrading below it destroys both histories. Back up the database and preserve keys separately. CI exercises migrations against disposable PostgreSQL, fake RouterOS captures, cryptographic tamper tests, API security and mocked browser requests. Real RouterOS field compatibility and production recovery must be verified separately before operational use.
+
+## Configuration change detection
+
+See [Configuration Diff](configuration-diff.md) for authenticated archive comparison, automatic drift history and optional change-count notifications.
