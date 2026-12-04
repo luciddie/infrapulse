@@ -2,6 +2,7 @@
 import logging
 from threading import Lock, Thread
 from app.metrics import COLLECTION_ENABLED, COLLECTION_LEADER, COLLECTION_TARGETS
+from app.config import settings
 
 from app.services.collection_leadership import collection_leadership
 from app.services.collection_profiles import load_profiles
@@ -25,6 +26,10 @@ class CollectionScheduler:
                 return
             # Validate everything before starting a thread or contacting devices.
             engine = CollectionEngine(load_profiles(raw_profiles), environ=environ)
+            if engine.enabled and not settings.api_auth_enabled:
+                raise ValueError("Collection scheduler requires API authentication")
+            if engine.enabled and not settings.network_policy_enabled:
+                raise ValueError("Collection scheduler requires network policy")
             self.engine = engine
             COLLECTION_ENABLED.set(int(engine.enabled))
             COLLECTION_TARGETS.set(len(engine.status()))
