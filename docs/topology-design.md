@@ -1,6 +1,6 @@
 # Network Intelligence & Topology (v1.6 design)
 
-Status: proposed implementation plan, not released functionality.
+Status: original v1.6 design, with PRs A–F implemented in main. See [port monitoring](port-monitoring.md) for the actual implementation and limits. The architecture diagram and acceptance criteria below describe design intent, not a deployment claim.
 Baseline: v1.5.0. Preserve existing discovery, monitoring, device identity,
 asset metadata and event history.
 

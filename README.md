@@ -63,9 +63,22 @@ Existing screenshots show the earlier Obsidian workspace.
 - IP conflict observations, device groups, tags and site-aware inventory.
 - Transactional discovery and monitoring events with filtered, paginated REST endpoints.
 - Obsidian Events, Conflicts and Assets views, per-device network history and confirmed bulk updates.
-- Inventory identity is heuristic, not proof of physical identity. Port changes and automatic topology are not tracked.
+- Inventory identity is heuristic, not proof of physical identity. The v1.5.0 baseline did not track port changes or topology.
 
 See [management API](docs/infrastructure-management.md) for operational limits.
+
+## Network intelligence and topology (v1.6.0)
+
+- Explicit, opt-in SNMPv3 and RouterOS read-only collectors for known authorized devices.
+- Interface inventory, LLDP neighbor evidence, collection runs and conservative graph projection.
+- Obsidian interactive Topology view with recorded interface inspection, traffic history and observed port transitions.
+- Historical unsigned counters, interval RX/TX rates, utilization when interface speed is known, and error/discard rates.
+- Authenticated read-only topology and port history APIs.
+
+Collection is operator-invoked through Python entry points, not automatic polling.
+No live hardware validation, port alerting or production deployment is claimed.
+See [topology design](docs/topology-design.md) and [port monitoring](docs/port-monitoring.md).
+Existing screenshots show earlier lab versions, not the new topology view.
 
 ## Live lab demonstration
 
@@ -107,6 +120,7 @@ See [architecture and deployment boundaries](docs/architecture.md).
 | Persistent inventory and scan history | Compose stack and Alembic migrations |
 | Scheduled ICMP/TCP/HTTP checks and latency analytics | Prometheus, Grafana and Alertmanager |
 | Incident detection, deduplication and recovery | GitHub Actions, Trivy, SPDX SBOM, attestations |
+| Opt-in topology and port history | Evidence-based graph, PostgreSQL samples and Obsidian inspector |
 | Optional Telegram notifications | Digest-pinned deployment, backups and guarded rollback |
 | Optional API key and IPv4 allowlist | Ansible configuration, Terraform resources, Kubernetes/Helm |
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0 - Network Intelligence & Topology
+
+- PostgreSQL topology observations, interface inventory and collection history (#39).
+- Opt-in SNMPv3 authPriv discovery with bounded read-only IF-MIB collection (#40).
+- LLDP observations, conservative neighbor resolution and evidence-based graph projection (#41).
+- Optional verified-HTTPS RouterOS REST adapter for interface, bridge, VLAN and neighbor snapshots (#42).
+- Interactive Obsidian topology and interface inspector (#43).
+- Historical port samples, optional traffic counters, interval rates, observed transitions and port dashboard (#44).
+- Alembic revisions `e5f6a7b8c9d0` and `f6a7b8c9d0e1`; back up before upgrading. Downgrading deletes new observation history.
+- Synchronize application, frontend and Helm versions to 1.6.0.
+
+Collectors require explicit authorized targets. No automatic port polling, port alerts, retention policy or live hardware validation is claimed. Rates are interval estimates; topology is observed evidence, not proof of physical cabling.
+
 ## 1.5.0 - Device Identity and Network Intelligence
 
 - Stable device UUIDs, conservative MAC matching, IP history and IP conflict observations (#35).
