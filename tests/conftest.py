@@ -28,7 +28,7 @@ def clean_database():
             raise RuntimeError("Unsafe database connection")
 
         connection.execute(text(
-            "TRUNCATE TABLE device_tags, device_group_members, device_groups, "
+            "TRUNCATE TABLE device_events, device_tags, device_group_members, device_groups, "
             "ip_conflicts, device_ip_history, "
             "network_profiles, device_audit, service_incidents, "
             "service_checks, services, incidents, "
