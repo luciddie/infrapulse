@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from app.api.network import router as network_router
 from app.api.network_profiles import router as network_profiles_router
 from app.api.devices import router as devices_router
+from app.api.events import router as events_router
 from app.api.assets import router as assets_router
 from app.api.history import router as history_router
 from app.api.health import router as health_router
@@ -63,6 +64,7 @@ async def rate_limit_middleware(request: Request, call_next):
 app.include_router(network_router, dependencies=[Depends(require_api_key)])
 app.include_router(network_profiles_router, dependencies=[Depends(require_api_key)])
 app.include_router(devices_router, dependencies=[Depends(require_api_key)])
+app.include_router(events_router, dependencies=[Depends(require_api_key)])
 app.include_router(assets_router, dependencies=[Depends(require_api_key)])
 app.include_router(history_router, dependencies=[Depends(require_api_key)])
 app.include_router(health_router, dependencies=[Depends(require_api_key)])

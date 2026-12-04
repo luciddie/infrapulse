@@ -9,6 +9,7 @@ from app.models.asset import DeviceGroupMember, DeviceTag
 from app.models.device import Device
 from app.models.device_ip_history import DeviceIpHistory
 from app.models.ip_conflict import IpConflict
+from app.services.change_detection import record_event, record_changes, snapshot
 
 _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
@@ -104,6 +105,10 @@ def _record_ip_conflict(
         conflict.last_seen_at = now
         return
 
+    for device_id in ids_sorted:
+        record_event(db, device_id, "IP_CONFLICT", "discovery",
+                     {"ip_address": ip_address, "observed_macs": macs_sorted, "device_ids": ids_sorted})
+
     db.add(
         IpConflict(
             ip_address=ip_address,
@@ -127,8 +132,9 @@ def upsert_device(
     hostname = data.get("hostname")
     vendor = data.get("vendor")
 
-    existing_by_ip = get_device_by_ip(db, ip_addr)
+    existing_by_ip = db.scalar(select(Device).where(Device.ip_address == ip_addr).with_for_update())
     if existing_by_ip is not None:
+        before = snapshot(existing_by_ip)
         prev_mac = normalize_mac(existing_by_ip.mac_address) or existing_by_ip.mac_address
         if (
             prev_mac
@@ -156,14 +162,16 @@ def upsert_device(
         existing_by_ip.updated_at = now
         db.flush()
         _record_ip_history(db, existing_by_ip.id, ip_addr, existing_by_ip.mac_address, now)
+        record_changes(db, existing_by_ip, before, "discovery")
         return existing_by_ip
 
     if norm_mac and is_globally_unique_candidate_mac(norm_mac):
         mac_matches = list(
-            db.scalars(select(Device).where(func.lower(Device.mac_address) == norm_mac)).all()
+            db.scalars(select(Device).where(func.lower(Device.mac_address) == norm_mac).with_for_update()).all()
         )
         if len(mac_matches) == 1:
             device = mac_matches[0]
+            before = snapshot(device)
             device.ip_address = ip_addr
             if hostname is not None:
                 device.hostname = hostname
@@ -174,6 +182,7 @@ def upsert_device(
             device.updated_at = now
             db.flush()
             _record_ip_history(db, device.id, ip_addr, norm_mac, now)
+            record_changes(db, device, before, "discovery")
             return device
         if len(mac_matches) > 1:
             _record_ip_conflict(
@@ -196,6 +205,7 @@ def upsert_device(
     db.add(device)
     db.flush()
     _record_ip_history(db, device.id, ip_addr, norm_mac, now)
+    record_event(db, device.id, "DEVICE_DISCOVERED", "discovery", snapshot(device))
     return device
 
 

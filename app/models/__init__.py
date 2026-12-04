@@ -12,3 +12,4 @@ from app.models.service_incident import ServiceIncident
 from app.models.device_audit import DeviceAudit
 
 from app.models.network_profile import NetworkProfile
+from app.models.device_event import DeviceEvent
