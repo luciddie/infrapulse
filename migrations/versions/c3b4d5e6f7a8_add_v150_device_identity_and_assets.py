@@ -31,7 +31,7 @@ def upgrade() -> None:
             {"uid": uuid4(), "id": row.id},
         )
 
-    op.alter_column("devices", "device_uid", nullable=False)
+    op.alter_column("devices", "device_uid", nullable=False, server_default=sa.text("gen_random_uuid()"))
     op.create_index("ix_devices_device_uid", "devices", ["device_uid"], unique=True)
 
     op.create_table(

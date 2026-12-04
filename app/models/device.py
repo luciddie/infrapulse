@@ -19,7 +19,8 @@ class Device(Base):
         Uuid(as_uuid=True),
         unique=True,
         index=True,
-        default=uuid4
+        default=uuid4,
+        server_default=func.gen_random_uuid()
     )
 
     ip_address: Mapped[str] = mapped_column(

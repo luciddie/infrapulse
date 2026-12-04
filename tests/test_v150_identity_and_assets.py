@@ -130,3 +130,18 @@ def test_asset_groups_tags_bulk_and_report(monkeypatch):
     assert r["total_devices"] == 2
     assert any(item["site"] == "Campus-1" and item["count"] == 2 for item in r["by_site"])
     assert any(item["name"] == "Core Switches" and item["count"] == 2 for item in r["by_group"])
+
+
+def test_raw_sql_insert_generates_unique_device_uids():
+    from sqlalchemy import text
+
+    with SessionLocal() as db:
+        rows = db.execute(text(
+            "INSERT INTO devices (ip_address, status) "
+            "VALUES ('192.0.2.90', 'online'), ('192.0.2.91', 'online') "
+            "RETURNING device_uid"
+        )).scalars().all()
+        assert len(rows) == 2
+        assert all(rows)
+        assert rows[0] != rows[1]
+        db.commit()
