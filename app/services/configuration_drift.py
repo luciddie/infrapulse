@@ -10,10 +10,11 @@ from app.models.configuration_backup import ConfigurationArchive as Archive, Con
 from app.models.configuration_diff import ConfigurationDiffRecord as Record
 from app.services.archive_comparison import load_verified_archive, validate_pair
 from app.services.backup_crypto import ArchiveCryptoError
+from app.services.drift_notification_outbox import enqueue, enabled
 from app.services.configuration_diff import ConfigurationDiffError, read_snapshot, compare_snapshots
 
 
-def evaluate_one(db, archive_uid, keyring, *, can_dispatch=lambda: True):
+def evaluate_one(db, archive_uid, keyring, *, can_dispatch=lambda: True, notifications_since=None):
     """Caller owns transaction. Lock the newer archive and insert once."""
     if not can_dispatch():
         return None
@@ -61,7 +62,11 @@ def evaluate_one(db, archive_uid, keyring, *, can_dispatch=lambda: True):
     inserted = db.execute(insert(Record).values(**values)
                           .on_conflict_do_nothing(index_elements=[Record.current_archive_uid])
                           .returning(Record.current_archive_uid)).scalar_one_or_none()
-    return values["status"] if inserted is not None else None
+    if inserted is not None:
+        enqueue(db, values, captured_at=current.finished_at, now=values["evaluated_at"],
+                enabled_since=notifications_since)
+        return values["status"]
+    return None
 
 
 class DriftScheduler:
@@ -71,6 +76,7 @@ class DriftScheduler:
         self._keys = keyring
         self._clock = clock
         self._due = 0.0
+        self._notifications_since = datetime.now(timezone.utc) if enabled() else None
 
     def run_due(self, *, can_dispatch=lambda: True, stop_event=None):
         def permitted():
@@ -88,6 +94,7 @@ class DriftScheduler:
                            Record.current_archive_uid.is_(None))
                     .order_by(Archive.started_at, Archive.archive_uid).limit(1))
                 if uid is not None:
-                    return evaluate_one(db, uid, self._keys, can_dispatch=permitted)
+                    return evaluate_one(db, uid, self._keys, can_dispatch=permitted,
+                                        notifications_since=self._notifications_since)
         finally:
             self._due = self._clock() + 60
