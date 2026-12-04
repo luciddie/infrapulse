@@ -1,0 +1,63 @@
+import {test,expect} from '@playwright/test';
+const stamp='2026-12-04T10:00:00Z';
+const node=(id:number,hostname:string)=>({id,device_uid:'fixture-'+id,ip_address:'192.0.2.'+id,hostname,display_name:null,status:'online'});
+const nodes=[node(1,'lab-router'),node(2,'lab-switch')];
+const link={id:'evidence:1:2',source_device_id:1,source_interface_id:1,source_interface:'ether1',target_device_id:2,target_interface_id:2,target_interface:'ether24',remote_chassis_id:'mac:00:11:22:33:44:55',remote_port_id:'type5:hex:65746865723234',protocol:'lldp',status:'corroborated',evidence_ids:[1,2],expires_at:stamp};
+const unknown={...link,id:'evidence:3',target_device_id:null,target_interface_id:null,target_interface:null,protocol:'routeros',status:'unresolved',remote_chassis_id:'mac:00:11:22:33:44:66',evidence_ids:[3]};
+test.beforeEach(async({page})=>{
+ await page.route('**/ready',r=>r.fulfill({json:{status:'ready'}}));
+ await page.route('**/api/**',r=>{
+  const url=new URL(r.request().url());
+  if(url.pathname==='/api/topology/graph')return r.fulfill({json:{total:101,limit:100,offset:Number(url.searchParams.get('offset')),observed_at:stamp,nodes,links:url.searchParams.get('offset')==='100'?[unknown]:[link,unknown]}});
+  if(url.pathname==='/api/devices/1/interfaces')return r.fulfill({json:{total:1,limit:100,offset:0,interfaces:[{id:1,device_id:1,collector:'routeros',interface_key:'*1',name:'ether1',description:null,mac_address:'00:11:22:33:44:55',admin_status:'up',oper_status:'up',speed_bps:null,first_seen:stamp,last_seen:stamp}]}});
+  return r.fulfill({json:{total:0,devices:[]}});
+ });
+});
+test('topology selection, interfaces, link evidence and zoom',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Topology',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Topology',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'lab-router',exact:true}).focus();
+ await page.keyboard.press('Enter');
+ await expect(page.getByText('1 recorded interfaces.',{exact:false})).toBeVisible();
+ await page.getByText('ether1 · up · routeros',{exact:true}).click();
+ await expect(page.getByText('00:11:22:33:44:55',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Zoom in'}).click();
+ await expect(page.getByText('125%',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Fit / reset'}).click();
+ await page.getByRole('button',{name:/Link lab-router to lab-switch/}).focus();
+ await page.keyboard.press('Enter');
+ await expect(page.getByRole('heading',{name:'Link evidence'})).toBeVisible();
+ await expect(page.getByText('Reciprocal observations corroborate this link.')).toBeVisible();
+});
+test('page-local filters, unresolved nodes and pagination',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Topology',exact:true}).click();
+ await expect(page.getByText('2 matching links on this page',{exact:false})).toBeVisible();
+ await page.getByLabel('Topology protocol').selectOption('routeros');
+ await expect(page.getByText('1 matching links on this page',{exact:false})).toBeVisible();
+ await page.getByRole('button',{name:unknown.remote_chassis_id,exact:true}).focus();
+ await page.keyboard.press('Enter');
+ await expect(page.getByText('No verified inventory record',{exact:false})).toBeVisible();
+ await page.getByLabel('Search topology').fill('absent');
+ await expect(page.getByText('No topology observations available.')).toBeVisible();
+ await page.getByRole('button',{name:'Reset filters'}).click();
+ await page.getByRole('button',{name:'Next topology page'}).click();
+ await expect(page.getByText('Page 2 of 2.',{exact:false})).toBeVisible();
+ const request=page.waitForRequest(r=>r.url().includes('/api/topology/graph?')&&new URL(r.url()).searchParams.get('include_stale')==='false');
+ await page.getByLabel('Include stale evidence').uncheck();
+ await request;
+ await expect(page.getByText('Page 1 of 2.',{exact:false})).toBeVisible();
+});
+test('topology error, refresh and mobile layout',async({page})=>{
+ let failed=true;
+ await page.route('**/api/topology/graph?*',r=>failed?r.fulfill({status:413,json:{}}):r.fulfill({json:{total:0,limit:100,offset:0,observed_at:stamp,nodes:[],links:[]}}));
+ await page.setViewportSize({width:390,height:844});
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Topology',exact:true}).click();
+ await expect(page.getByText('Topology exceeds the server projection limit')).toBeVisible();
+ failed=false;
+ await page.getByRole('button',{name:'Refresh topology'}).click();
+ await expect(page.getByText('No topology observations available.')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

@@ -1,0 +1,31 @@
+.topology-canvas{border:1px solid #ffffff14;border-radius:16px;background:#101012;overflow:hidden;min-width:0}
+.topology-controls,.topology-legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px}
+.topology-controls button{padding:7px 10px;font-size:12px}
+.topology-controls span,.topology-legend{font-size:12px;color:#a1a1aa}
+.topology-svg{display:block;width:100%;height:clamp(340px,60vh,720px);background-image:radial-gradient(#ffffff18 1px,transparent 1px);background-size:20px 20px;touch-action:none;cursor:grab}
+.topology-svg:active{cursor:grabbing}
+.topology-svg [data-interactive]{cursor:pointer;outline:none}
+.topology-svg [data-interactive]:focus-visible rect{stroke:#a4b9e8;stroke-width:3}
+.topology-svg [data-interactive]:focus-visible path:last-child{stroke:#a4b9e8;stroke-width:4}
+.topology-node-label{font-size:12px;font-weight:600;fill:#f5f5f7;pointer-events:none}
+.topology-node-meta{font-size:10px;fill:#a1a1aa;pointer-events:none}
+.topology-legend span{display:inline-flex;align-items:center;gap:6px}
+.topology-legend i{width:12px;height:3px;border-radius:2px}
+.topology-empty{padding:32px;text-align:center}
+
+.topology-inspector{min-width:0;align-self:start;overflow-wrap:anywhere}
+.topology-inspector h3{font-size:14px;margin:16px 0 10px}
+.topology-fields{margin:12px 0;display:grid;gap:10px}
+.topology-fields dt{font-size:11px;color:#a1a1aa}
+.topology-fields dd{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere}
+.topology-interface-list details{border-top:1px solid #ffffff14;padding:10px 0}
+.topology-interface-list summary{cursor:pointer;font-size:12px}
+.topology-interface-list .topology-controls{padding:10px 0}
+.topology-inspector p{margin:10px 0}
+
+.topology-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:14px;align-items:start}
+.topology-filters input:not([type=checkbox]){background:#101012;border:1px solid #ffffff22;border-radius:10px;padding:10px}
+.topology-filters .topology-checkbox{flex-direction:row;align-items:center;min-width:170px;padding:10px 0}
+.topology-checkbox input{width:auto;accent-color:#8dd47e}
+.topology-summary{margin:12px 0}
+@media(max-width:1100px){.topology-workspace{grid-template-columns:1fr}}

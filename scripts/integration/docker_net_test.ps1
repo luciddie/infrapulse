@@ -24,6 +24,19 @@ try {
             -e DB_HOST=127.0.0.1 `
             $image | Out-Null
     } "Failed to start target container"
+    $healthStatus = ''
+    for ($i = 0; $i -lt 15; $i++) {
+        $healthStatus = (docker inspect --format "{{.State.Health.Status}}" $target).Trim()
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect target health' }
+        if ($healthStatus -eq 'healthy') { break }
+        Start-Sleep -Seconds 3
+    }
+    Write-Output "TARGET_HEALTHCHECK=$healthStatus"
+    if ($healthStatus -ne 'healthy') {
+        docker logs --tail 100 $target
+        throw "Target container did not become healthy (status=$healthStatus)"
+    }
+
     Invoke-Checked {
         docker run -d --name $probe --network $net `
             -e POSTGRES_PASSWORD=integration_test_only_password `
@@ -79,16 +92,7 @@ print('HTTP_CHECK:', http_res)
 
     Invoke-Checked { docker exec $probe python -c $pyScript } "In-container network validation failed"
 
-    $healthStatus = ''
-    for ($i = 0; $i -lt 15; $i++) {
-        $healthStatus = (docker inspect --format "{{.State.Health.Status}}" $target).Trim()
-        if ($healthStatus -eq 'healthy') { break }
-        Start-Sleep -Seconds 3
-    }
-    Write-Output "TARGET_HEALTHCHECK=$healthStatus"
-    if ($healthStatus -ne 'healthy') {
-        throw "Target container did not become healthy (status=$healthStatus)"
-    }
+
 }
 finally {
     foreach ($c in @($probe, $target)) {
