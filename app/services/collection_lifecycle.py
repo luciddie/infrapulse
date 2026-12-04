@@ -9,6 +9,8 @@ from app.services.collection_profiles import load_profiles
 from app.services.collection_scheduler import CollectionEngine
 from app.services.port_alert_evaluator import evaluate_port_alerts
 from app.services.port_notification_outbox import deliver_pending
+from app.services.backup_profiles import load_backup_profiles, resolve_backup_profiles
+from app.services.backup_scheduler import BackupScheduler
 from time import monotonic
 
 logger = logging.getLogger("infrapulse.collection")
@@ -33,13 +35,20 @@ class CollectionScheduler:
                 raise ValueError("Collection scheduler requires API authentication")
             if engine.enabled and not settings.network_policy_enabled:
                 raise ValueError("Collection scheduler requires network policy")
+            backup_profiles = load_backup_profiles(settings.backup_profiles_json.get_secret_value())
+            if backup_profiles.enabled and not engine.enabled:
+                raise ValueError("Backup scheduler requires enabled collection scheduler")
+            targets, keyring = resolve_backup_profiles(
+                backup_profiles, settings.backup_keyring_json.get_secret_value()
+                if settings.backup_keyring_json else None, environ=environ)
+            backup = BackupScheduler(targets, keyring)
             self.engine = engine
             COLLECTION_ENABLED.set(int(engine.enabled))
             COLLECTION_TARGETS.set(len(engine.status()))
             self._set_leader(False)
             if not engine.enabled:
                 return
-            self.thread = Thread(target=self._loop, args=(engine,),
+            self.thread = Thread(target=self._loop, args=(engine, backup),
                                  name="infrapulse-collection", daemon=True)
             self.thread.start()
 
@@ -62,7 +71,7 @@ class CollectionScheduler:
                 "targets": engine.status() if engine else [],
             }
 
-    def _loop(self, engine):
+    def _loop(self, engine, backup):
         stop = engine.stop_event
         while not stop.is_set():
             try:
@@ -87,6 +96,10 @@ class CollectionScheduler:
                                 except Exception:
                                     logger.warning("Port notification delivery unavailable")
                                 next_alert_evaluation = monotonic() + 30
+                            try:
+                                backup.run_due(can_dispatch=probe, stop_event=stop)
+                            except Exception:
+                                logger.warning("Configuration backup unavailable")
                             delay = engine.seconds_until_due()
                             if stop.wait(min(5.0, max(0.1, delay if delay is not None else 5.0))):
                                 break
