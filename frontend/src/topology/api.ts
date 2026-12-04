@@ -1,4 +1,4 @@
-import type {TopologyPageData, InterfacePage} from './types';
+import type {TopologyPageData, InterfacePage, PortHistory, PortEvents} from './types';
 
 export const PAGE_SIZE = 100;
 
@@ -39,4 +39,13 @@ export function fetchInterfacePage(deviceId: number, key: string, signal: AbortS
   if (!Number.isSafeInteger(deviceId) || deviceId < 1) throw new Error('Invalid device ID');
   const params = new URLSearchParams({limit: String(PAGE_SIZE), offset: offsetParam(offset)});
   return get<InterfacePage>('/api/devices/' + deviceId + '/interfaces?' + params, key, signal);
+}
+
+export function fetchPortHistory(id: number, key: string, signal: AbortSignal, offset = 0): Promise<PortHistory> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid interface ID');
+  return get<PortHistory>('/api/interfaces/' + id + '/history?limit=100&offset=' + offsetParam(offset), key, signal);
+}
+export function fetchPortEvents(id: number, key: string, signal: AbortSignal): Promise<PortEvents> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid interface ID');
+  return get<PortEvents>('/api/interfaces/' + id + '/port-events?window_seconds=600', key, signal);
 }
