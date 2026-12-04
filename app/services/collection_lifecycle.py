@@ -7,6 +7,8 @@ from app.config import settings
 from app.services.collection_leadership import collection_leadership
 from app.services.collection_profiles import load_profiles
 from app.services.collection_scheduler import CollectionEngine
+from app.services.port_alert_evaluator import evaluate_port_alerts
+from time import monotonic
 
 logger = logging.getLogger("infrapulse.collection")
 
@@ -69,10 +71,17 @@ class CollectionScheduler:
                             held = owns()
                             self._set_leader(held)
                             return held
+                        next_alert_evaluation = 0.0
                         while not stop.is_set() and probe():
                             engine.run_due(can_dispatch=probe)
                             if not probe():
                                 break
+                            if settings.port_alerts_enabled and monotonic() >= next_alert_evaluation:
+                                try:
+                                    evaluate_port_alerts(can_dispatch=probe, stop_event=stop)
+                                except Exception:
+                                    logger.warning("Port alert evaluation unavailable")
+                                next_alert_evaluation = monotonic() + 30
                             delay = engine.seconds_until_due()
                             if stop.wait(min(5.0, max(0.1, delay if delay is not None else 5.0))):
                                 break
