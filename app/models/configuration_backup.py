@@ -38,6 +38,7 @@ class ConfigurationArchive(Base):
             ["configuration_backup_attempts.id", "configuration_backup_attempts.device_uid",
              "configuration_backup_attempts.expected_ip"], ondelete="RESTRICT",
             name="fk_archive_attempt_identity"),
+        UniqueConstraint("archive_uid", "device_uid", name="uq_archive_device_identity"),
         UniqueConstraint("attempt_id", name="uq_archive_attempt"),
         UniqueConstraint("key_id", "nonce", name="uq_archive_key_nonce"),
         Index("ix_archive_device_started", "device_uid", "started_at"),
