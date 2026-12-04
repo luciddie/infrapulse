@@ -293,3 +293,74 @@ test('switching device aborts in-flight metadata save and prevents stale UI upda
  await expect(page.getByText('second')).toBeVisible();
  expect(patchAborted).toBeTruthy();
 });
+
+test('network events filter and device IP history',async({page})=>{
+ const event={id:1,device_id:1,device_uid:'lab-uid',event_type:'IP_CHANGED',source:'discovery',details:{before:'192.0.2.16',after:'192.0.2.17'},created_at:device.last_seen};
+ await page.route('**/api/events?*',r=>{
+  const filter=new URL(r.request().url()).searchParams.get('event_type');
+  return r.fulfill({json:filter==='DEVICE_OFFLINE'?{total:0,events:[]}:{total:1,events:[event]}});
+ });
+ await page.route('**/api/devices/1/events?*',r=>r.fulfill({json:{total:1,events:[event]}}));
+ await page.route('**/api/devices/1/ip-history?*',r=>r.fulfill({json:{total:1,entries:[{id:1,ip_address:device.ip_address,mac_address:null,is_current:true,first_seen:device.last_seen,last_seen:device.last_seen}]}}));
+ await page.goto('/');
+ const nav=page.getByRole('navigation');
+ await nav.getByRole('button',{name:'Events',exact:true}).click();
+ await expect(page.getByText('IP CHANGED',{exact:true})).toBeVisible();
+ await page.getByLabel('Filter event type').selectOption('DEVICE_OFFLINE');
+ await expect(page.getByText('No events on this page.')).toBeVisible();
+ await nav.getByRole('button',{name:'Devices',exact:true}).click();
+ await page.getByRole('button',{name:/lab-router/}).click();
+ await page.getByRole('button',{name:'Show network history'}).click();
+ await expect(page.getByText('192.0.2.17 (current)',{exact:true})).toBeVisible();
+ await expect(page.getByText('IP CHANGED',{exact:true})).toBeVisible();
+});
+
+test('conflict center filters observed IP conflicts',async({page})=>{
+ await page.route('**/api/ip-conflicts?*',r=>{
+  const status=new URL(r.request().url()).searchParams.get('status');
+  return r.fulfill({json:status==='open'?{total:1,conflicts:[{id:1,ip_address:'192.0.2.40',status:'open',observed_macs:['00:11:22:33:44:55'],device_ids:[1],detected_at:device.last_seen,last_seen_at:device.last_seen}]}:{total:0,conflicts:[]}});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Conflicts',exact:true}).click();
+ await expect(page.getByText('192.0.2.40 / open')).toBeVisible();
+ await page.getByLabel('Filter conflict status').selectOption('resolved');
+ await expect(page.getByText('No conflicts on this page.')).toBeVisible();
+});
+
+test('asset group creation and bulk changes require explicit confirmation',async({page})=>{
+ let groups=[{id:1,name:'Switches',description:null,device_count:0}];
+ let writes=0;
+ await page.route('**/api/groups',r=>{
+  if(r.request().method()==='POST'){
+   expect(r.request().postDataJSON()).toEqual({name:'Routers',description:null});
+   groups=[...groups,{id:2,name:'Routers',description:null,device_count:0}];
+   return r.fulfill({status:201,json:groups[1]});
+  }
+  return r.fulfill({json:{total:groups.length,groups}});
+ });
+ await page.route('**/api/inventory/report',r=>r.fulfill({json:{total_devices:1,open_ip_conflicts:0,by_status:{online:1},by_category:[],by_site:[],by_group:[]}}));
+ await page.route('**/api/devices/bulk',r=>{
+  writes++;
+  expect(r.request().postDataJSON()).toEqual({confirm:true,device_ids:[1,2],group_id:2,add_tags:['critical'],site:'HQ'});
+  return r.fulfill({json:{updated:2,device_ids:[1,2]}});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Assets',exact:true}).click();
+ await page.getByLabel('Group name').fill('Routers');
+ await page.getByRole('button',{name:'Create group'}).click();
+ await expect(page.getByText('Group created.')).toBeVisible();
+ await page.getByLabel('Device IDs').fill('1, 2, 1');
+ await page.getByLabel('Assign group').selectOption('2');
+ await page.getByLabel('Add tags').fill('critical');
+ await page.getByLabel('Bulk site').fill('HQ');
+ const apply=page.getByRole('button',{name:'Apply bulk changes'});
+ await expect(apply).toBeDisabled();
+ await page.getByRole('checkbox',{name:'Confirm changes to the specified devices'}).check();
+ await page.getByLabel('Bulk site').fill('HQ2');
+ await expect(apply).toBeDisabled();
+ await page.getByLabel('Bulk site').fill('HQ');
+ await page.getByRole('checkbox',{name:'Confirm changes to the specified devices'}).check();
+ await apply.click();
+ await expect(page.getByText('Device changes saved.')).toBeVisible();
+ expect(writes).toBe(1);
+});
