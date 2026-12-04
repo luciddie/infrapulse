@@ -12,6 +12,7 @@ from app.services.port_notification_outbox import deliver_pending
 from app.services.backup_profiles import load_backup_profiles, resolve_backup_profiles
 from app.services.backup_scheduler import BackupScheduler
 from app.services.configuration_drift import DriftScheduler
+from app.services.drift_notification_outbox import deliver_pending as deliver_drift_pending
 from time import monotonic
 
 logger = logging.getLogger("infrapulse.collection")
@@ -86,6 +87,7 @@ class CollectionScheduler:
                             self._set_leader(held)
                             return held
                         next_alert_evaluation = 0.0
+                        next_drift_delivery = 0.0
                         while not stop.is_set() and probe():
                             engine.run_due(can_dispatch=probe)
                             if not probe():
@@ -108,6 +110,12 @@ class CollectionScheduler:
                                 drift.run_due(can_dispatch=probe, stop_event=stop)
                             except Exception:
                                 logger.warning("Configuration drift evaluation unavailable")
+                            if monotonic() >= next_drift_delivery:
+                                try:
+                                    deliver_drift_pending(can_dispatch=probe, stop_event=stop)
+                                except Exception:
+                                    logger.warning("Configuration drift notification delivery unavailable")
+                                next_drift_delivery = monotonic() + 30
                             delay = engine.seconds_until_due()
                             if stop.wait(min(5.0, max(0.1, delay if delay is not None else 5.0))):
                                 break
