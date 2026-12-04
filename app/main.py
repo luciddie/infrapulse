@@ -130,3 +130,9 @@ def monitoring_config():
         "network_policy_enabled": settings.network_policy_enabled,
         "telegram_enabled": settings.telegram_enabled,
     }
+
+
+@app.get("/api/collection/status", dependencies=[Depends(require_api_key)])
+def collection_status():
+    """Local scheduler state; no network I/O or credential disclosure."""
+    return collection_scheduler.status()
