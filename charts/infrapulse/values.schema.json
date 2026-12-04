@@ -95,19 +95,73 @@
           "properties": {
             "environment": {
               "type": "string",
-              "enum": ["development", "staging", "production"]
+              "enum": [
+                "development",
+                "staging",
+                "production"
+              ]
             },
             "rateLimitEnabled": {
-              "type": ["string", "boolean"],
-              "enum": ["true", "false", true, false]
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "enum": [
+                "true",
+                "false",
+                true,
+                false
+              ]
             },
             "rateLimitRequests": {
-              "type": ["string", "integer"]
+              "type": [
+                "string",
+                "integer"
+              ]
             },
             "rateLimitWindowSeconds": {
-              "type": ["string", "integer"]
+              "type": [
+                "string",
+                "integer"
+              ]
             }
           }
+        },
+        "collection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "existingSecret"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "existingSecret": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "existingSecret": {
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ]
         }
       }
     },
@@ -179,33 +233,60 @@
     "ingress": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled"],
+      "required": [
+        "enabled"
+      ],
       "properties": {
-        "enabled": { "type": "boolean" },
-        "className": { "type": "string" },
-        "annotations": { "type": "object" },
+        "enabled": {
+          "type": "boolean"
+        },
+        "className": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object"
+        },
         "hosts": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["host", "paths"],
+            "required": [
+              "host",
+              "paths"
+            ],
             "properties": {
-              "host": { "type": "string", "minLength": 1 },
-              "paths": { "type": "array", "minItems": 1 }
+              "host": {
+                "type": "string",
+                "minLength": 1
+              },
+              "paths": {
+                "type": "array",
+                "minItems": 1
+              }
             }
           }
         },
-        "tls": { "type": "array" }
+        "tls": {
+          "type": "array"
+        }
       },
       "allOf": [
         {
           "if": {
-            "properties": { "enabled": { "const": true } }
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
           },
           "then": {
-            "required": ["hosts"],
+            "required": [
+              "hosts"
+            ],
             "properties": {
-              "hosts": { "minItems": 1 }
+              "hosts": {
+                "minItems": 1
+              }
             }
           }
         }

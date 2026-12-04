@@ -1,0 +1,97 @@
+"""Lifecycle for the independent, opt-in collection engine."""
+import logging
+from threading import Lock, Thread
+from app.metrics import COLLECTION_ENABLED, COLLECTION_LEADER, COLLECTION_TARGETS
+from app.config import settings
+
+from app.services.collection_leadership import collection_leadership
+from app.services.collection_profiles import load_profiles
+from app.services.collection_scheduler import CollectionEngine
+
+logger = logging.getLogger("infrapulse.collection")
+
+
+class CollectionScheduler:
+    def __init__(self, *, leadership=collection_leadership):
+        self._leadership = leadership
+        self._lock = Lock()
+        self.thread = None
+        self.engine = None
+        self._leader = False
+        self._status_lock = Lock()
+
+    def start(self, raw_profiles: str, *, environ=None):
+        with self._lock:
+            if self.thread is not None and self.thread.is_alive():
+                return
+            # Validate everything before starting a thread or contacting devices.
+            engine = CollectionEngine(load_profiles(raw_profiles), environ=environ)
+            if engine.enabled and not settings.api_auth_enabled:
+                raise ValueError("Collection scheduler requires API authentication")
+            if engine.enabled and not settings.network_policy_enabled:
+                raise ValueError("Collection scheduler requires network policy")
+            self.engine = engine
+            COLLECTION_ENABLED.set(int(engine.enabled))
+            COLLECTION_TARGETS.set(len(engine.status()))
+            self._set_leader(False)
+            if not engine.enabled:
+                return
+            self.thread = Thread(target=self._loop, args=(engine,),
+                                 name="infrapulse-collection", daemon=True)
+            self.thread.start()
+
+    def _set_leader(self, value):
+        with self._status_lock:
+            self._leader = value
+            COLLECTION_LEADER.set(int(value))
+
+    def status(self):
+        with self._lock:
+            engine = self.engine
+            running = bool(self.thread and self.thread.is_alive())
+            with self._status_lock:
+                leader = self._leader
+            return {
+                "enabled": bool(engine and engine.enabled),
+                "running": running,
+                "leader_last_observed": leader and running,
+                "scope": "local_process",
+                "targets": engine.status() if engine else [],
+            }
+
+    def _loop(self, engine):
+        stop = engine.stop_event
+        while not stop.is_set():
+            try:
+                with self._leadership() as owns:
+                    if owns is not None:
+                        def probe():
+                            held = owns()
+                            self._set_leader(held)
+                            return held
+                        while not stop.is_set() and probe():
+                            engine.run_due(can_dispatch=probe)
+                            if not probe():
+                                break
+                            delay = engine.seconds_until_due()
+                            if stop.wait(min(5.0, max(0.1, delay if delay is not None else 5.0))):
+                                break
+            except Exception:
+                logger.warning("Collection leadership unavailable; dispatch suspended")
+            finally:
+                self._set_leader(False)
+            stop.wait(5)
+
+    def stop(self):
+        with self._lock:
+            if self.engine is not None:
+                self.engine.stop_event.set()
+            if self.thread is not None:
+                self.thread.join()
+                self.thread = None
+            self._set_leader(False)
+            COLLECTION_ENABLED.set(0)
+            COLLECTION_TARGETS.set(0)
+
+
+collection_scheduler = CollectionScheduler()

@@ -1,4 +1,18 @@
 {{- if .Values.app.enabled }}
+{{- if .Values.app.collection.enabled }}
+{{- if ne (int .Values.app.replicaCount) 1 }}
+{{- fail "Collection scheduler requires one app replica" }}
+{{- end }}
+{{- if lt (int .Values.app.terminationGracePeriodSeconds) 180 }}
+{{- fail "Collection scheduler requires terminationGracePeriodSeconds >= 180" }}
+{{- end }}
+{{- if not .Values.app.security.apiAuthEnabled }}
+{{- fail "Collection scheduler requires API authentication" }}
+{{- end }}
+{{- if not .Values.app.security.networkPolicyEnabled }}
+{{- fail "Collection scheduler requires application network policy" }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,6 +69,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: infrapulse-config
+            {{- if .Values.app.collection.enabled }}
+            - secretRef:
+                name: {{ required "Collection existingSecret required" .Values.app.collection.existingSecret | quote }}
+            {{- end }}
           env:
             - name: POSTGRES_PASSWORD
               valueFrom:
