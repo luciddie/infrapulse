@@ -45,6 +45,8 @@ class Settings(BaseSettings):
             raise ValueError("Network policy requires at least one allowed CIDR")
         return self
 
+    collection_profiles_json: SecretStr = SecretStr('{"enabled":false}')
+
     monitoring_enabled: bool = False
     monitoring_interval: int = Field(default=60, ge=1)
     monitoring_workers: int = Field(default=4, ge=1, le=16)
