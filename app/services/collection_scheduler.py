@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models.device import Device
+from app.metrics import record_collection_attempt
 from app.security import NetworkPolicyError
 from app.services.collection_profiles import CollectionProfile, CollectionProfiles, resolve_profiles
 from app.services.snmp.config import SnmpConfig
@@ -79,6 +80,7 @@ class CollectionEngine:
                 with self._state:
                     target.last_attempt = datetime.now(timezone.utc)
                     target.last_outcome = "running"
+                started = monotonic()
                 try:
                     outcome = self._runner(target.profile, target.config)
                     if outcome not in ("success", "partial", "error"):
@@ -97,6 +99,7 @@ class CollectionEngine:
                     if outcome == "success":
                         target.last_success = datetime.now(timezone.utc)
                     target.due = self._clock() + target.profile.interval_seconds
+                record_collection_attempt(target.profile.collector, outcome, max(0.0, monotonic() - started))
                 attempts += 1
             return attempts
         finally:
