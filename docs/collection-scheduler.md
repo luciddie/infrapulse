@@ -15,7 +15,7 @@ For RouterOS use collector `routeros` and secret JSON containing enabled, allowe
 
 ## Compose lab
 
-Set COLLECTION_ENV_FILE to the private file path in the invoking shell. Build and recreate only in the dedicated lab:
+Set COLLECTION_ENV_FILE to the private file path in the invoking shell. Set API_AUTH_ENABLED=true, API_KEY, NETWORK_POLICY_ENABLED=true and ALLOWED_NETWORKS in the base Compose environment; the scheduler rejects startup without both controls. Build and recreate only in the dedicated lab:
 
 ```sh
 docker compose -f compose.yml -f compose.collection.yml up -d --build app
@@ -25,7 +25,7 @@ The overlay applies a 180-second stop grace period. Do not use the overlay for a
 
 ## Helm
 
-Create a dedicated existing Kubernetes Secret from private environment values (one key per variable; JSON values without shell quotes). Set app.collection.enabled=true, app.collection.existingSecret to that secret name, app.replicaCount=1, app.terminationGracePeriodSeconds=180 and app.security.apiAuthEnabled=true. Use a verified image built from this code; the chart's historical default image is not updated here. Review network egress controls and rendered manifests. Do not put secret values in Helm values. Restart the pod after secret changes. The chart does not provision egress policy or certificates.
+Create a dedicated existing Kubernetes Secret from private environment values (one key per variable; JSON values without shell quotes). Set app.collection.enabled=true, app.collection.existingSecret to that secret name, app.replicaCount=1, app.terminationGracePeriodSeconds=180 app.security.apiAuthEnabled=true and app.security.networkPolicyEnabled=true with explicit allowedNetworks. Use a verified image built from this code; the chart's historical default image is not updated here. Review network egress controls and rendered manifests. Do not put secret values in Helm values. Restart the pod after secret changes. The chart does not provision egress policy or certificates.
 
 ## Observability
 
