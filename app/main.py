@@ -21,19 +21,23 @@ from app.security import rate_limiter, require_api_key
 from app.database import check_database
 from app.metrics import MONITORING_ENABLED, MONITORING_INTERVAL_SECONDS
 from app.services.scheduler import scheduler
+from app.services.collection_lifecycle import collection_scheduler
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     MONITORING_ENABLED.set(1 if settings.monitoring_enabled else 0)
     MONITORING_INTERVAL_SECONDS.set(settings.monitoring_interval)
-    if settings.monitoring_enabled:
-        scheduler.start()
-
     try:
+        collection_scheduler.start(settings.collection_profiles_json.get_secret_value())
+        if settings.monitoring_enabled:
+            scheduler.start()
         yield
     finally:
-        scheduler.stop()
-        MONITORING_ENABLED.set(0)
+        try:
+            collection_scheduler.stop()
+        finally:
+            scheduler.stop()
+            MONITORING_ENABLED.set(0)
 
 app = FastAPI(
     title="InfraPulse",
