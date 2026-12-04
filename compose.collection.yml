@@ -1,0 +1,6 @@
+# Explicit opt-in overlay. Never commit the private env file.
+services:
+  app:
+    env_file:
+      - ${COLLECTION_ENV_FILE:?Set COLLECTION_ENV_FILE to a private env file}
+    stop_grace_period: 180s
