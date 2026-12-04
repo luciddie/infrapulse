@@ -2,7 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKeyConstraint, Index, String, Uuid, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, String, Uuid, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -52,3 +52,25 @@ class ConfigurationDiffRecord(Base):
     config_ipv4_added: Mapped[int] = mapped_column(default=0, server_default="0")
     config_ipv4_removed: Mapped[int] = mapped_column(default=0, server_default="0")
     config_ipv4_modified: Mapped[int] = mapped_column(default=0, server_default="0")
+
+
+class ConfigurationDriftNotification(Base):
+    """One bounded notification per changed archive; no message or destination stored."""
+    __tablename__ = "configuration_drift_notifications"
+    __table_args__ = (
+        Index("ix_drift_notification_due", "status", "next_attempt_at", "current_archive_uid"),
+        CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'expired')", name="ck_drift_notification_status"),
+        CheckConstraint("attempts BETWEEN 0 AND 5", name="ck_drift_notification_attempts"),
+        CheckConstraint("(status = 'sending' AND lease_token IS NOT NULL AND lease_until IS NOT NULL) OR (status <> 'sending' AND lease_token IS NULL AND lease_until IS NULL)", name="ck_drift_notification_lease"),
+        CheckConstraint("(status = 'sent' AND sent_at IS NOT NULL) OR (status <> 'sent' AND sent_at IS NULL)", name="ck_drift_notification_sent"),
+    )
+
+    current_archive_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True),
+        ForeignKey("configuration_diffs.current_archive_uid", ondelete="RESTRICT"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    lease_token: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
