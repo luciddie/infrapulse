@@ -3,6 +3,7 @@ import asyncio
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 from typing import Literal
+from uuid import UUID
 
 from app.database import SessionLocal
 from app.repositories.interface_samples import record_interface_sample
@@ -140,7 +141,8 @@ def _persist(device_id, uid, ip, config, snapshot, freshness_seconds, expiry_sec
 
 def discover_router(device_id: int, config: RouterOsConfig, *,
                     freshness_seconds: int = 300, expiry_seconds: int = 300,
-                    include_counters: bool = False) -> SavedRouter:
+                    include_counters: bool = False,
+                    expected_identity: tuple[UUID, str] | None = None) -> SavedRouter:
     """Explicit blocking collection; no network writes or automatic polling."""
     if not config.enabled:
         raise ValueError("RouterOS collection disabled")
@@ -152,7 +154,7 @@ def discover_router(device_id: int, config: RouterOsConfig, *,
             raise CollectionBusy("Network collection already in progress")
         _active.add(device_id)
     try:
-        uid, ip = _target(device_id)
+        uid, ip = _target(device_id, expected_identity) if expected_identity is not None else _target(device_id)
         config.authorize_target(ip)
         snapshot = asyncio.run(collect_router(config, ip, include_counters=True) if include_counters else collect_router(config, ip))
         return _persist(device_id, uid, ip, config, snapshot, freshness_seconds, expiry_seconds)
