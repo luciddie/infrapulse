@@ -107,3 +107,25 @@ def test_collection_metrics_bounded_labels():
         record_collection_attempt("192.0.2.10", "success", 1.0)
     with pytest.raises(ValueError):
         record_collection_attempt("snmp", "arbitrary-error-text", 1.0)
+
+
+def test_enabled_requires_security_controls(monkeypatch):
+    import pytest
+    from app.services import collection_lifecycle as lifecycle
+
+    class FakeEngine:
+        enabled = True
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+    monkeypatch.setattr(lifecycle, "CollectionEngine", FakeEngine)
+    monkeypatch.setattr(lifecycle.settings, "api_auth_enabled", False)
+    monkeypatch.setattr(lifecycle.settings, "network_policy_enabled", False)
+    scheduler = CollectionScheduler()
+    with pytest.raises(ValueError, match="API authentication"):
+        scheduler.start('{"enabled":true}')
+    monkeypatch.setattr(lifecycle.settings, "api_auth_enabled", True)
+    with pytest.raises(ValueError, match="network policy"):
+        scheduler.start('{"enabled":true}')
+    assert scheduler.thread is None
