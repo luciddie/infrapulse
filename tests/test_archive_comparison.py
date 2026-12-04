@@ -180,3 +180,98 @@ def test_drift_missing_key_and_leadership_loss(pair):
         assert db.get(ConfigurationDiffRecord, old) is None
         assert evaluate_one(db, old, missing) == "error"
         assert db.get(ConfigurationDiffRecord, old).error_code == "key_unavailable"
+
+
+def test_diff_api_metadata_only(pair, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.configuration_drift import evaluate_one
+    old, new, keys = pair
+    with SessionLocal.begin() as db:
+        assert evaluate_one(db, old, keys) == "baseline"
+        assert evaluate_one(db, new, keys) == "changed"
+    client = TestClient(app)
+    prefix = "/api/configuration-diffs"
+    monkeypatch.setattr(settings, "api_auth_enabled", False)
+    assert client.get(prefix).status_code == 403
+    monkeypatch.setattr(settings, "api_auth_enabled", True)
+    monkeypatch.setattr(settings, "api_key", SecretStr("fixture-key"))
+    assert client.get(prefix).status_code == 401
+    headers = {"X-API-Key": "fixture-key"}
+    response = client.get(prefix+"?status=changed", headers=headers)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    row = response.json()["comparisons"][0]
+    assert set(row) == {"current_archive_uid", "previous_archive_uid", "device_uid",
+                        "evaluated_at", "status", "error_code", "counts", "totals"}
+    assert row["totals"]["modified"] == 1
+    assert "private-interface" not in response.text
+    assert client.get(prefix+"/"+str(old), headers=headers).json()["totals"] is None
+    assert client.get(prefix+"/"+str(new), headers=headers).json() == row
+    assert client.get(prefix+"/summary", headers=headers).json()["statuses"]["changed"] == 1
+    assert client.get(prefix+"?device_uid="+str(uuid4()), headers=headers).json()["total"] == 0
+    assert client.get(prefix+"?limit=201", headers=headers).status_code == 422
+    assert client.get(prefix+"/"+str(uuid4()), headers=headers).status_code == 404
+    assert client.post(prefix, headers=headers).status_code == 405
+
+
+@pytest.fixture
+def notifications_enabled(monkeypatch):
+    monkeypatch.setattr(settings, "configuration_drift_enabled", True)
+    monkeypatch.setattr(settings, "configuration_drift_notifications_enabled", True)
+    monkeypatch.setattr(settings, "telegram_enabled", True)
+    monkeypatch.setattr(settings, "telegram_bot_token", SecretStr("fixture"))
+    monkeypatch.setattr(settings, "telegram_chat_id", "fixture")
+
+
+def test_drift_notification_no_historical_replay(pair, notifications_enabled):
+    from app.models.configuration_diff import ConfigurationDriftNotification as Notification
+    from app.services.configuration_drift import evaluate_one
+    old, new, keys = pair
+    with SessionLocal.begin() as db:
+        assert evaluate_one(db, new, keys, notifications_since=datetime.now(timezone.utc)) == "changed"
+        assert db.get(Notification, new) is None
+
+
+def test_drift_notification_dedup_retry_and_redaction(pair, notifications_enabled):
+    from app.models.configuration_diff import ConfigurationDriftNotification as Notification
+    from app.services.configuration_drift import evaluate_one
+    from app.services.drift_notification_outbox import enqueue, claim_one, acknowledge
+    old, new, keys = pair
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        assert evaluate_one(db, new, keys) == "changed"
+        values = {"current_archive_uid": new, "status": "changed"}
+        for _ in range(2):
+            enqueue(db, values, captured_at=now, now=now, enabled_since=now-timedelta(seconds=1))
+        first = claim_one(db, now=now)
+        assert first is not None
+        assert "Modified: 1" in first.message
+        assert "private-interface" not in first.message
+        assert "192.0.2.10" not in first.message and str(new) not in first.message
+        assert claim_one(db, now=now) is None
+        assert acknowledge(db, first, success=False, now=now)
+    with SessionLocal.begin() as db:
+        assert claim_one(db, now=now+timedelta(seconds=29)) is None
+        second = claim_one(db, now=now+timedelta(seconds=30))
+        assert second.token != first.token
+        assert not acknowledge(db, first, success=True, now=now)
+        assert acknowledge(db, second, success=True, now=now+timedelta(seconds=30))
+        db.flush()
+        assert db.get(Notification, new).status == "sent"
+
+
+def test_notification_expiry_and_disabled_delivery(pair, notifications_enabled, monkeypatch):
+    from app.models.configuration_diff import ConfigurationDriftNotification as Notification
+    from app.services.configuration_drift import evaluate_one
+    from app.services.drift_notification_outbox import enqueue, claim_one, deliver_pending
+    old, new, keys = pair
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        evaluate_one(db, new, keys)
+        enqueue(db, {"current_archive_uid": new, "status": "changed"},
+                captured_at=now, now=now, enabled_since=now)
+    monkeypatch.setattr(settings, "configuration_drift_notifications_enabled", False)
+    assert deliver_pending(sender=lambda message: pytest.fail("unexpected send")) == 0
+    with SessionLocal.begin() as db:
+        assert claim_one(db, now=now+timedelta(hours=1)) is None
+        assert db.get(Notification, new).status == "expired"
