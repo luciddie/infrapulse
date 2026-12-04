@@ -9,6 +9,9 @@
 {{- if not .Values.app.security.apiAuthEnabled }}
 {{- fail "Collection scheduler requires API authentication" }}
 {{- end }}
+{{- if not .Values.app.security.networkPolicyEnabled }}
+{{- fail "Collection scheduler requires application network policy" }}
+{{- end }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
