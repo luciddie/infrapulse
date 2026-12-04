@@ -82,7 +82,7 @@ jobs:
       - name: Apply database migrations
         run: python -m alembic upgrade head
 
-      - name: Rehearse topology and port alert migration rollback on disposable test database
+      - name: Rehearse topology, port alert and backup migration rollback on disposable test database
         run: |
           test "$DB_NAME" = "infrapulse_test"
           python -m alembic downgrade d4e5f6a7b8c9
