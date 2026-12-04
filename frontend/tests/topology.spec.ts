@@ -61,3 +61,28 @@ test('topology error, refresh and mobile layout',async({page})=>{
  await expect(page.getByText('No topology observations available.')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('port dashboard displays exact counters, rates and independent events',async({page})=>{
+ const rates={quality:'estimated',interval_seconds:10,rx_bps:100000000,tx_bps:null,rx_utilization_percent:10,tx_utilization_percent:null,rx_errors_per_second:0,tx_errors_per_second:null,rx_discards_per_second:null,tx_discards_per_second:null};
+ let empty=false;
+ await page.route('**/api/interfaces/1/history?*',r=>r.fulfill({json:{total:empty?0:1,limit:100,offset:0,samples:empty?[]:[{id:1,collected_at:stamp,admin_status:'up',oper_status:'up',rx_bytes:'18446744073709551615',tx_bytes:null,rates,event:null}]}}));
+ await page.route('**/api/interfaces/1/port-events?*',r=>r.fulfill({json:{observed_at:stamp,window_seconds:600,sample_count:2,transition_count:1,events:[{interface_id:1,observed_at:stamp,previous_status:'down',current_status:'up',event_type:'link_up'}]}}));
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Topology',exact:true}).click();
+ await page.getByRole('button',{name:'lab-router',exact:true}).focus();
+ await page.keyboard.press('Enter');
+ await page.getByText('ether1 · up · routeros',{exact:true}).click();
+ await page.getByRole('button',{name:'View port monitoring'}).click();
+ const panel=page.getByRole('region',{name:'Port monitoring'});
+ await expect(panel.getByText('18446744073709551615',{exact:true})).toBeVisible();
+ await expect(panel.getByText('100 Mbps',{exact:true})).toBeVisible();
+ await expect(panel.getByRole('img',{name:'Recorded RX and TX traffic rates'})).toBeVisible();
+ await expect(panel.getByText('1 observed transitions in 10 minutes',{exact:false})).toBeVisible();
+ await expect(panel.getByText(/Link UP ·/)).toBeVisible();
+ empty=true;
+ await panel.getByRole('button',{name:'Refresh port history'}).click();
+ await expect(panel.getByText('No recorded port samples on this page.')).toBeVisible();
+ await expect(panel.getByRole('img')).toHaveCount(0);
+ await page.getByRole('button',{name:'Hide port monitoring'}).click();
+ await expect(panel).toHaveCount(0);
+});
