@@ -8,6 +8,7 @@ from app.services.collection_leadership import collection_leadership
 from app.services.collection_profiles import load_profiles
 from app.services.collection_scheduler import CollectionEngine
 from app.services.port_alert_evaluator import evaluate_port_alerts
+from app.services.port_notification_outbox import deliver_pending
 from time import monotonic
 
 logger = logging.getLogger("infrapulse.collection")
@@ -81,6 +82,10 @@ class CollectionScheduler:
                                     evaluate_port_alerts(can_dispatch=probe, stop_event=stop)
                                 except Exception:
                                     logger.warning("Port alert evaluation unavailable")
+                                try:
+                                    deliver_pending(can_dispatch=probe, stop_event=stop)
+                                except Exception:
+                                    logger.warning("Port notification delivery unavailable")
                                 next_alert_evaluation = monotonic() + 30
                             delay = engine.seconds_until_due()
                             if stop.wait(min(5.0, max(0.1, delay if delay is not None else 5.0))):
