@@ -120,3 +120,63 @@ def test_explicit_export_consent(pair):
         with pytest.raises(SystemExit) as exc:
             backup_cli.main(["compare", str(old), str(new), *flags])
         assert exc.value.code == 2
+
+
+def test_automatic_drift_baseline_and_changed(pair):
+    from app.models.configuration_diff import ConfigurationDiffRecord
+    from app.services.configuration_drift import evaluate_one
+    old, new, keys = pair
+    with SessionLocal.begin() as db:
+        assert evaluate_one(db, old, keys) == "baseline"
+        assert evaluate_one(db, new, keys) == "changed"
+        assert evaluate_one(db, new, keys) is None
+        row = db.get(ConfigurationDiffRecord, new)
+        assert row.previous_archive_uid == old
+        assert row.config_interfaces_modified == 1
+        assert row.error_code is None
+
+
+def test_drift_scheduler_catches_up_after_restart(pair):
+    from types import SimpleNamespace
+    from app.services.configuration_drift import DriftScheduler
+    old, new, keys = pair
+    with SessionLocal() as db:
+        uid = db.get(ConfigurationArchive, old).device_uid
+    targets = [(SimpleNamespace(device_uid=uid), None)]
+    now = [0]
+    scheduler = DriftScheduler(targets, keys, clock=lambda: now[0])
+    assert scheduler.run_due(can_dispatch=lambda: False) is None
+    assert scheduler.run_due() == "baseline"
+    assert scheduler.run_due() is None
+    restarted = DriftScheduler(targets, keys, clock=lambda: now[0])
+    assert restarted.run_due() == "changed"
+    now[0] = 60
+    assert restarted.run_due() is None
+
+
+def test_drift_corrupt_archive_never_unchanged(pair):
+    from app.models.configuration_diff import ConfigurationDiffRecord
+    from app.services.configuration_drift import evaluate_one
+    old, new, keys = pair
+    with SessionLocal.begin() as db:
+        row = db.get(ConfigurationArchive, new)
+        row.ciphertext = bytes([row.ciphertext[0] ^ 1]) + row.ciphertext[1:]
+    with SessionLocal.begin() as db:
+        assert evaluate_one(db, new, keys) == "error"
+        row = db.get(ConfigurationDiffRecord, new)
+        assert row.error_code == "invalid_archive"
+        assert row.config_interfaces_modified == 0
+
+
+def test_drift_missing_key_and_leadership_loss(pair):
+    from app.models.configuration_diff import ConfigurationDiffRecord
+    from app.services.configuration_drift import evaluate_one
+    old, new, keys = pair
+    missing = load_keyring(json.dumps({"active_key_id": "other", "keys": {
+        "other": base64.b64encode(b"b" * 32).decode()}}))
+    with SessionLocal.begin() as db:
+        probes = iter([True, False])
+        assert evaluate_one(db, old, keys, can_dispatch=lambda: next(probes)) is None
+        assert db.get(ConfigurationDiffRecord, old) is None
+        assert evaluate_one(db, old, missing) == "error"
+        assert db.get(ConfigurationDiffRecord, old).error_code == "key_unavailable"
