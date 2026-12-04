@@ -1,4 +1,7 @@
 from app.models.device import Device
+from app.models.device_ip_history import DeviceIpHistory
+from app.models.ip_conflict import IpConflict
+from app.models.asset import DeviceGroup, DeviceGroupMember, DeviceTag
 from app.models.scan_record import ScanRecord
 from app.models.scan_result import ScanResult
 from app.models.health_check import HealthCheck

@@ -1,6 +1,7 @@
 from datetime import datetime
+from uuid import UUID, uuid4
 
-from sqlalchemy import String, DateTime, Text, func
+from sqlalchemy import String, DateTime, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -12,6 +13,14 @@ class Device(Base):
     id: Mapped[int] = mapped_column(
         primary_key=True,
         autoincrement=True
+    )
+
+    device_uid: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        unique=True,
+        index=True,
+        default=uuid4,
+        server_default=func.gen_random_uuid()
     )
 
     ip_address: Mapped[str] = mapped_column(
@@ -36,6 +45,7 @@ class Device(Base):
     # Operator-managed inventory; discovery must not overwrite these fields.
     display_name: Mapped[str | None] = mapped_column(String(255))
     category: Mapped[str | None] = mapped_column(String(80))
+    site: Mapped[str | None] = mapped_column(String(120))
     location: Mapped[str | None] = mapped_column(String(255))
     floor: Mapped[str | None] = mapped_column(String(40))
     zone: Mapped[str | None] = mapped_column(String(120))

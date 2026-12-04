@@ -30,6 +30,9 @@ RUN apt-get update \
         ca-certificates \
     && apt-get install -y --no-install-recommends --only-upgrade \
         libzstd1 \
+        libssl3t64 \
+        openssl \
+        openssl-provider-legacy \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf /usr/local/lib/python*/site-packages/pip* /usr/local/bin/pip*
 
