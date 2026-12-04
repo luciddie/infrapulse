@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     backup_profiles_json: SecretStr = SecretStr('{"enabled":false}')
     backup_keyring_json: SecretStr | None = None
     configuration_drift_enabled: bool = False
+    configuration_drift_notifications_enabled: bool = False
 
     port_alerts_enabled: bool = False
     port_alert_notifications_enabled: bool = False
