@@ -9,6 +9,8 @@ from app.database import get_db
 from app.models.device import Device
 from app.models.topology import NetworkInterface, NeighborObservation, CollectionRun
 
+from app.services.topology_graph import project_links
+
 router = APIRouter(prefix="/api", tags=["Network Topology"])
 
 
@@ -112,4 +114,37 @@ def topology(
              "source_interface": interface.name, "collector": interface.collector}
             for row, interface in rows
         ],
+    }
+
+
+@router.get("/topology/graph")
+def topology_graph(
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    include_stale: bool = True,
+    db: Session = Depends(get_db),
+):
+    """Project before pagination so reciprocal evidence spans page boundaries."""
+    now = datetime.now(timezone.utc)
+    conditions = [] if include_stale else [NeighborObservation.expires_at > now]
+    rows = db.execute(
+        select(NeighborObservation, NetworkInterface)
+        .join(NetworkInterface, NetworkInterface.id == NeighborObservation.local_interface_id)
+        .where(*conditions).order_by(NeighborObservation.id)
+        .limit(10001)
+    ).all()
+    if len(rows) > 10000:
+        raise HTTPException(status_code=413, detail="Topology evidence exceeds graph projection limit")
+    links = project_links(rows, now)
+    page = links[offset:offset + limit]
+    ids = {link["source_device_id"] for link in page}
+    ids.update(link["target_device_id"] for link in page if link["target_device_id"] is not None)
+    devices = db.scalars(select(Device).where(Device.id.in_(ids)).order_by(Device.id)).all() if ids else []
+    return {
+        "total": len(links), "limit": limit, "offset": offset, "observed_at": now,
+        "nodes": [
+            {**_fields(device, "id ip_address hostname display_name status"), "device_uid": str(device.device_uid)}
+            for device in devices
+        ],
+        "links": page,
     }

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, aclosing
 
 from app.services.snmp.config import SnmpConfig
 from app.services.snmp.oids import SYSTEM_OIDS, INTERFACE_OIDS
+from app.services.lldp.oids import LOCAL_OIDS, REMOTE_OIDS, REMOTE_MANAGEMENT_OID
 
 
 class SnmpFailure(Exception):
@@ -102,6 +103,36 @@ class SnmpTransport:
     async def walk(self, oid: str) -> dict[int, object]:
         if oid not in INTERFACE_OIDS.values():
             raise SnmpFailure("unsupported")
+        rows = await self._walk_indexed(oid, "interface")
+        return {key[0]: value for key, value in rows.items()}
+
+    async def walk_lldp(self, oid: str) -> dict[tuple[int, ...], object]:
+        if oid in LOCAL_OIDS.values():
+            shape = "local"
+        elif oid in REMOTE_OIDS.values():
+            shape = "remote"
+        elif oid == REMOTE_MANAGEMENT_OID:
+            shape = "management"
+        else:
+            raise SnmpFailure("unsupported")
+        return await self._walk_indexed(oid, shape)
+
+    @staticmethod
+    def _valid_index(index, shape):
+        if any(type(part) is not int or not 0 <= part <= 4294967295 for part in index):
+            return False
+        if shape in ("local", "interface"):
+            return len(index) == 1 and 1 <= index[0] <= 2147483647
+        if shape == "remote":
+            return len(index) == 3 and all(1 <= part <= 2147483647 for part in index[1:])
+        if shape == "management":
+            return (len(index) >= 6 and 1 <= index[1] <= 2147483647
+                    and 1 <= index[2] <= 2147483647
+                    and 1 <= index[4] <= 31 and len(index) == 5 + index[4]
+                    and all(part <= 255 for part in index[5:]))
+        return False
+
+    async def _walk_indexed(self, oid: str, shape: str) -> dict[tuple[int, ...], object]:
         prefix = tuple(map(int, oid.split(".")))
         rows = {}
         previous = prefix
@@ -120,11 +151,12 @@ class SnmpTransport:
                         normalized = self._value(value)
                         if normalized is None:
                             return rows
-                        if key <= previous or len(key) != len(prefix) + 1 or key[-1] < 1:
+                        index = key[len(prefix):]
+                        if key <= previous or not self._valid_index(index, shape):
                             raise SnmpFailure("protocol")
                         if len(rows) >= self._max_rows:
                             raise SnmpFailure("limit")
-                        rows[key[-1]] = normalized
+                        rows[index] = normalized
                         previous = key
             return rows
         except SnmpFailure:
