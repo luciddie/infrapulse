@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import dataclass, asdict
 from threading import Lock
+from uuid import UUID
 
 from app.database import SessionLocal
 from app.models.device import Device
@@ -27,12 +28,15 @@ class SavedDiscovery:
     result: DiscoveryResult
 
 
-def _target(device_id: int):
+def _target(device_id: int, expected_identity: tuple[UUID, str] | None = None):
     with SessionLocal() as db:
         device = db.get(Device, device_id)
         if device is None:
             raise ValueError("Device not found")
-        return device.device_uid, device.ip_address
+        identity = (device.device_uid, device.ip_address)
+        if expected_identity is not None and identity != expected_identity:
+            raise ValueError("Collection target changed")
+        return identity
 
 
 def _persist(device_id, uid, ip, config, result):
@@ -64,7 +68,8 @@ def _persist(device_id, uid, ip, config, result):
         return SavedDiscovery(run.id, len(rows), result)
 
 
-def discover_device(device_id: int, config: SnmpConfig, *, include_counters: bool = False) -> SavedDiscovery:
+def discover_device(device_id: int, config: SnmpConfig, *, include_counters: bool = False,
+                    expected_identity: tuple[UUID, str] | None = None) -> SavedDiscovery:
     """Blocking operator entry point; call outside an active asyncio loop.
 
     No DB transaction spans network I/O. Failed persistence rolls back the
@@ -77,7 +82,7 @@ def discover_device(device_id: int, config: SnmpConfig, *, include_counters: boo
             raise CollectionBusy("SNMP collection already in progress")
         _active.add(device_id)
     try:
-        uid, ip = _target(device_id)
+        uid, ip = _target(device_id, expected_identity) if expected_identity is not None else _target(device_id)
         config.authorize_target(ip)
         result = asyncio.run(collect(config, ip, include_counters=True) if include_counters else collect(config, ip))
         return _persist(device_id, uid, ip, config, result)
