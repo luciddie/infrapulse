@@ -12,3 +12,13 @@
 .topology-legend span{display:inline-flex;align-items:center;gap:6px}
 .topology-legend i{width:12px;height:3px;border-radius:2px}
 .topology-empty{padding:32px;text-align:center}
+
+.topology-inspector{min-width:0;align-self:start;overflow-wrap:anywhere}
+.topology-inspector h3{font-size:14px;margin:16px 0 10px}
+.topology-fields{margin:12px 0;display:grid;gap:10px}
+.topology-fields dt{font-size:11px;color:#a1a1aa}
+.topology-fields dd{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere}
+.topology-interface-list details{border-top:1px solid #ffffff14;padding:10px 0}
+.topology-interface-list summary{cursor:pointer;font-size:12px}
+.topology-interface-list .topology-controls{padding:10px 0}
+.topology-inspector p{margin:10px 0}
