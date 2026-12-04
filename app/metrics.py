@@ -138,3 +138,29 @@ def record_monitoring_cycle(
 
     if status == "success":
         MONITORING_LAST_SUCCESS_TIMESTAMP.set_to_current_time()
+
+
+COLLECTION_ENABLED = Gauge("infrapulse_collection_enabled", "Collection scheduler enabled in this process")
+COLLECTION_LEADER = Gauge("infrapulse_collection_leader", "Last observed collection leadership in this process")
+COLLECTION_TARGETS = Gauge("infrapulse_collection_targets", "Configured active collection profiles")
+COLLECTION_ATTEMPTS = Counter("infrapulse_collection_attempts_total",
+                              "Completed scheduled collection attempts", ["collector", "outcome"])
+COLLECTION_DURATION = Histogram("infrapulse_collection_duration_seconds",
+                                "Scheduled attempt duration", ["collector"],
+                                buckets=(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300))
+COLLECTION_LAST_SUCCESS = Gauge("infrapulse_collection_last_success_timestamp_seconds",
+                                "Last successful scheduled attempt in this process", ["collector"])
+
+for _collector in ("snmp", "routeros"):
+    COLLECTION_LAST_SUCCESS.labels(collector=_collector).set(0)
+
+
+def record_collection_attempt(collector: str, outcome: str, duration: float):
+    if collector not in ("snmp", "routeros"):
+        raise ValueError("Invalid collection metric collector")
+    if outcome not in ("success", "partial", "error", "busy", "denied", "identity_changed"):
+        raise ValueError("Invalid collection metric outcome")
+    COLLECTION_ATTEMPTS.labels(collector=collector, outcome=outcome).inc()
+    COLLECTION_DURATION.labels(collector=collector).observe(duration)
+    if outcome == "success":
+        COLLECTION_LAST_SUCCESS.labels(collector=collector).set_to_current_time()
