@@ -1,0 +1,266 @@
+{
+  "uid": "infrapulse-collection",
+  "title": "InfraPulse - Collection Overview",
+  "description": "Process-local SNMP and RouterOS scheduling telemetry",
+  "tags": [
+    "infrapulse",
+    "collection"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "15s",
+  "timezone": "browser",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Scheduler enabled",
+      "type": "stat",
+      "description": "Process-local collection telemetry.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infrapulse-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "infrapulse_collection_enabled",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{collector}} {{outcome}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Leadership (last observed)",
+      "type": "stat",
+      "description": "Last observed ownership, not a fencing guarantee.",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infrapulse-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "infrapulse_collection_leader",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{collector}} {{outcome}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Configured targets",
+      "type": "stat",
+      "description": "Process-local collection telemetry.",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infrapulse-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "infrapulse_collection_targets",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{collector}} {{outcome}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Attempts by outcome (5m)",
+      "type": "timeseries",
+      "description": "Process-local collection telemetry.",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infrapulse-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by (collector, outcome) (increase(infrapulse_collection_attempts_total[5m]))",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{collector}} {{outcome}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 2,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Attempt duration p95 (5m)",
+      "type": "timeseries",
+      "description": "Process-local collection telemetry.",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infrapulse-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, collector) (rate(infrapulse_collection_duration_seconds_bucket[5m])))",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{collector}} {{outcome}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Seconds since last success",
+      "type": "timeseries",
+      "description": "No series until first success; process-local.",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "infrapulse-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "(time() - infrapulse_collection_last_success_timestamp_seconds) and (infrapulse_collection_last_success_timestamp_seconds > 0)",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{collector}} {{outcome}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    }
+  ]
+}
