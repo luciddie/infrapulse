@@ -32,7 +32,7 @@ test('configuration changes expose counts and distinguish baseline from unchange
  await expect(page.getByText('No comparable change counts.')).toBeVisible();
  await page.getByRole('button',{name:'Show resource counts'}).click();
  await expect(page.getByText('Bridge Ports',{exact:true})).toBeVisible();
- await expect(page.getByText('+0 added · −0 removed · 1 modified',{exact:true})).toBeVisible();
+ await expect(page.locator('.audit-entry').filter({has:page.getByText('Bridge Ports',{exact:true})}).filter({hasNot:page.getByRole('button',{name:'Hide resource counts'})}).getByText('+0 added · −0 removed · 1 modified',{exact:true})).toBeVisible();
  await page.getByLabel('Filter comparison status').selectOption('baseline');
  await expect(page.getByText('1 matching comparisons')).toBeVisible();
  await expect(page.getByRole('button',{name:'Show resource counts'})).toHaveCount(0);
