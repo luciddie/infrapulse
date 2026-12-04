@@ -19,6 +19,12 @@ RESOURCES = MappingProxyType({
     "bridges": ("interface/bridge", ".id,name,mac-address,running,disabled,vlan-filtering"),
     "bridge_ports": ("interface/bridge/port", ".id,bridge,interface,pvid,disabled,inactive"),
     "bridge_vlans": ("interface/bridge/vlan", ".id,bridge,vlan-ids,tagged,untagged,current-tagged,current-untagged"),
+    "config_interfaces": ("interface", "name,type,disabled,dynamic"),
+    "config_bridges": ("interface/bridge", "name,disabled,vlan-filtering"),
+    "config_bridge_ports": ("interface/bridge/port", "bridge,interface,pvid,disabled,dynamic"),
+    "config_bridge_vlans": ("interface/bridge/vlan", "bridge,vlan-ids,tagged,untagged,dynamic"),
+    "config_vlans": ("interface/vlan", "name,interface,vlan-id,disabled"),
+    "config_ipv4": ("ip/address", "address,interface,disabled,dynamic"),
     "neighbors": ("ip/neighbor", ".id,interface,address,address6,mac-address,identity,platform,version,interface-name,discovered-by"),
 })
 
