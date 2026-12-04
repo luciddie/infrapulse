@@ -68,3 +68,28 @@ class PortIncident(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     recovery_reason: Mapped[str | None] = mapped_column(String(64))
     resolved_value: Mapped[float | None] = mapped_column(Float)
+
+
+class PortNotification(Base):
+    """Durable event; no credentials or destination stored."""
+    __tablename__ = "port_notifications"
+    __table_args__ = (
+        UniqueConstraint("incident_id", "event", name="uq_port_notification_event"),
+        Index("ix_port_notification_due", "status", "next_attempt_at", "id"),
+        CheckConstraint("event IN ('open', 'resolved')", name="ck_port_notification_event"),
+        CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'expired')", name="ck_port_notification_status"),
+        CheckConstraint("attempts BETWEEN 0 AND 5", name="ck_port_notification_attempts"),
+        CheckConstraint("(status = 'sending' AND lease_token IS NOT NULL AND lease_until IS NOT NULL) OR (status <> 'sending' AND lease_token IS NULL AND lease_until IS NULL)", name="ck_port_notification_lease"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    incident_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("port_incidents.id", ondelete="RESTRICT"))
+    event: Mapped[str] = mapped_column(String(16))
+    message: Mapped[str] = mapped_column(String(1024))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    lease_token: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
