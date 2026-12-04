@@ -4,11 +4,12 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from app.services.snmp.config import SnmpConfig
+from app.services.snmp.counters import COUNTER_COLUMNS, InterfaceCounters, normalize_counters
 from app.services.snmp.normalizer import InterfaceObservation, normalize_interfaces, _text, _number
 from app.services.snmp.oids import SYSTEM_OIDS, INTERFACE_OIDS
 from app.services.snmp.transport import SnmpFailure, open_transport
 
-# Counters and interface type are intentionally deferred until their storage exists.
+# Discovery columns are required for interface identity and state.
 COLUMNS = ("ifDescr", "ifName", "ifAlias", "ifPhysAddress", "ifAdminStatus",
            "ifOperStatus", "ifSpeed", "ifHighSpeed")
 REQUIRED_COLUMNS = ("ifAdminStatus", "ifOperStatus")
@@ -31,9 +32,10 @@ class DiscoveryResult:
     error_code: str | None
     system: SystemObservation
     interfaces: tuple[InterfaceObservation, ...]
+    counters: tuple[InterfaceCounters, ...] = ()
 
 
-async def collect(config: SnmpConfig, target: str) -> DiscoveryResult:
+async def collect(config: SnmpConfig, target: str, *, include_counters: bool = False) -> DiscoveryResult:
     """Collect one authorized target; never return incomplete interface rows."""
     config.authorize_target(target)
     started = datetime.now(timezone.utc)
@@ -47,6 +49,9 @@ async def collect(config: SnmpConfig, target: str) -> DiscoveryResult:
                 system[name] = await transport.get(oid)
             for name in COLUMNS:
                 columns[name] = await transport.walk(INTERFACE_OIDS[name])
+            if include_counters:
+                for name, _ in COUNTER_COLUMNS.values():
+                    columns[name] = await transport.walk(INTERFACE_OIDS[name])
             complete = True
     except SnmpFailure as exc:
         code = str(exc)
@@ -55,7 +60,7 @@ async def collect(config: SnmpConfig, target: str) -> DiscoveryResult:
     interfaces = ()
     if complete:
         try:
-            rows = normalize_interfaces(columns, max_interfaces=config.max_rows)
+            rows = normalize_interfaces({name: columns[name] for name in COLUMNS}, max_interfaces=config.max_rows)
             # Do not overwrite existing port state with unknown values from sparse
             # or inconsistent required status columns.
             valid = []
@@ -86,5 +91,6 @@ async def collect(config: SnmpConfig, target: str) -> DiscoveryResult:
         outcome = "partial"
     else:
         outcome = "error"
+    counters = tuple(normalize_counters(int(row.interface_key), columns) for row in interfaces) if include_counters and outcome == "success" else ()
     return DiscoveryResult(started, datetime.now(timezone.utc), outcome,
-                           error_code, info, interfaces)
+                           error_code, info, interfaces, counters)
