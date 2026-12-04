@@ -13,3 +13,5 @@ from app.models.device_audit import DeviceAudit
 
 from app.models.network_profile import NetworkProfile
 from app.models.device_event import DeviceEvent
+
+from app.models.topology import NetworkInterface, NeighborObservation, CollectionRun
