@@ -21,9 +21,8 @@ def apply_fixture(monkeypatch):
     assert settings.db_name == "infrapulse_test"
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT current_database()")) == "infrapulse_test"
-    # Test-only allowlist; production configuration remains blocked.
-    monkeypatch.setattr(retention_policy, "SUPPORTED_APPLY", frozenset({"health_checks"}))
-    monkeypatch.setattr(retention_engine, "SUPPORTED_APPLY", frozenset({"health_checks"}))
+    # Exercise the real supported health-check policy in the disposable DB.
+    assert "health_checks" in retention_policy.SUPPORTED_APPLY
     monkeypatch.setattr(settings, "api_auth_enabled", True)
     monkeypatch.setattr(settings, "retention_policy_json", SecretStr(json.dumps({
         "enabled": True, "mode": "apply", "confirm_irreversible_deletion": True,
@@ -110,3 +109,63 @@ def test_apply_lost_dispatch(apply_fixture):
     result = retention_engine._apply_one("health_checks", can_dispatch=lambda: next(probes))
     assert result.outcome == "error" and result.error_code == "interrupted"
     assert counts() == (110, 0)
+
+
+@pytest.mark.parametrize("dataset,model_name,days,keep", [
+    ("service_checks", "ServiceCheck", 30, 100),
+    ("collection_runs", "CollectionRun", 30, 10),
+    ("device_incidents", "Incident", 180, 0),
+    ("service_incidents", "ServiceIncident", 180, 0),
+])
+def test_additional_simple_dataset_apply(apply_fixture, monkeypatch, dataset, model_name, days, keep):
+    from app.models.service import Service
+    from app.models.service_check import ServiceCheck
+    from app.models.service_incident import ServiceIncident
+    from app.models.topology import CollectionRun
+
+    # These four datasets are not enabled in deployment configuration.
+    allowed = frozenset({dataset})
+    monkeypatch.setattr(retention_policy, "SUPPORTED_APPLY", allowed)
+    monkeypatch.setattr(retention_engine, "SUPPORTED_APPLY", allowed)
+    monkeypatch.setattr(settings, "retention_policy_json", SecretStr(json.dumps({
+        "enabled": True, "mode": "apply", "confirm_irreversible_deletion": True,
+        "batch_size": 5, "datasets": [{"dataset": dataset,
+            "retention_days": days, "keep_latest": keep}]
+    })))
+    now = datetime.now(timezone.utc)
+    old = now-timedelta(days=days+10)
+    models = {"ServiceCheck": ServiceCheck, "CollectionRun": CollectionRun,
+              "Incident": Incident, "ServiceIncident": ServiceIncident}
+    model = models[model_name]
+    with SessionLocal.begin() as db:
+        service = Service(device_id=apply_fixture, name="fixture", protocol="tcp", port=443)
+        db.add(service)
+        db.flush()
+        for i in range(keep+8):
+            stamp = old-timedelta(minutes=i)
+            if dataset == "service_checks":
+                row = ServiceCheck(service_id=service.id, status="open", checked_at=stamp)
+            elif dataset == "collection_runs":
+                row = CollectionRun(device_id=apply_fixture, collector="snmp",
+                    started_at=stamp-timedelta(seconds=1), finished_at=stamp, outcome="success")
+            elif dataset == "device_incidents":
+                row = Incident(device_id=apply_fixture, status="resolved", reason="fixture",
+                    started_at=stamp-timedelta(hours=1), resolved_at=stamp)
+            else:
+                row = ServiceIncident(service_id=service.id, status="resolved", reason="fixture",
+                    started_at=stamp-timedelta(hours=1), resolved_at=stamp)
+            db.add(row)
+        if dataset == "device_incidents":
+            db.add(Incident(device_id=apply_fixture, status="open", reason="protected", started_at=old))
+        if dataset == "service_incidents":
+            db.add(ServiceIncident(service_id=service.id, status="open", reason="protected", started_at=old))
+    protected = 1 if dataset.endswith("incidents") else 0
+    assert retention_engine._apply_one(dataset).deleted_count == 5
+    assert retention_engine._apply_one(dataset).deleted_count == 3
+    assert retention_engine._apply_one(dataset).deleted_count == 0
+    with SessionLocal.begin() as db:
+        assert db.scalar(select(func.count()).select_from(model)) == keep+protected
+        if protected:
+            assert db.scalar(select(func.count()).select_from(model).where(model.status == "open")) == 1
+        assert db.scalar(select(func.sum(RetentionRun.deleted_count))) == 8
+        assert db.scalar(select(func.count()).select_from(HealthCheck)) == 110
