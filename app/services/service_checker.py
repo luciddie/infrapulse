@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 
 from app.database import SessionLocal
+from app.config import settings
+from app.services.maintenance_policy import notification_allowed
 from app.security import enforce_network_policy
 from app.models.device import Device
 from app.models.service import Service
@@ -53,6 +55,8 @@ def check_service(service_id: int) -> dict:
             raise ValueError("Device not found")
 
         ip_address = str(IPv4Address(device.ip_address))
+        device_uid = device.device_uid
+        device_id = device.id
         protocol = service.protocol
         port = service.port
         url = service.url
@@ -126,6 +130,17 @@ def check_service(service_id: int) -> dict:
         if not service.enabled:
             raise ValueError("Service is disabled")
 
+        # Revalidate the observed service and its device before persisting.
+        current_device = db.scalar(select(Device).where(
+            Device.id == service.device_id).with_for_update())
+        if (current_device is None or service.device_id != device_id
+                or current_device.device_uid != device_uid
+                or current_device.ip_address != ip_address
+                or (service.protocol, service.port, service.url,
+                    service.timeout_seconds, service.expected_status)
+                != (protocol, port, url, timeout, expected_status)):
+            raise ValueError("Service target changed during check; retry")
+
         check = create_service_check(
             db,
             service_id,
@@ -140,6 +155,7 @@ def check_service(service_id: int) -> dict:
             result["status"]
         )
 
+        event_at = check.checked_at
         response = {
             "check_id": check.id,
             "service_id": service_id,
@@ -169,14 +185,18 @@ def check_service(service_id: int) -> dict:
 
         try:
 
-            notify_service_incident(
-                event=incident_event,
-                service_id=service_id,
-                name=response["name"],
-                protocol=response["protocol"],
-                target=target,
-                status=response["status"]
-            )
+            if (not settings.maintenance_enabled or notification_allowed(
+                device_uid=device_uid, event_kind="service",
+                event_ref=str(response["check_id"]), event_at=event_at
+            )):
+                notify_service_incident(
+                    event=incident_event,
+                    service_id=service_id,
+                    name=response["name"],
+                    protocol=response["protocol"],
+                    target=target,
+                    status=response["status"]
+                )
 
         except Exception as exc:
 
