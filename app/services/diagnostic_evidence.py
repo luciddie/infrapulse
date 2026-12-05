@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 Freshness = Literal["fresh", "stale", "missing", "future"]
 ObservationState = Literal["success", "failure", "unknown"]
 MAX_SERVICES = 32
+MAX_INCIDENTS_PER_KIND = 32
 FRESHNESS_SECONDS = 300
 
 
@@ -33,6 +34,27 @@ class ServiceEvidence(BaseModel):
     observation: Evidence
 
 
+class IncidentEvidence(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    source: Literal["incidents", "service_incidents", "port_incidents"]
+    incident_id: int
+    subject_id: int
+    started_at: datetime
+    timestamp_valid: bool
+    recorded_status: Literal["open"] = "open"
+    current_impact_verified: Literal[False] = False
+
+
+class IncidentContext(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    device: list[IncidentEvidence] = Field(max_length=MAX_INCIDENTS_PER_KIND)
+    services: list[IncidentEvidence] = Field(max_length=MAX_INCIDENTS_PER_KIND)
+    ports: list[IncidentEvidence] = Field(max_length=MAX_INCIDENTS_PER_KIND)
+    device_truncated: bool
+    services_truncated: bool
+    ports_truncated: bool
+
+
 class PassiveDiagnostics(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     device_uid: UUID
@@ -44,6 +66,7 @@ class PassiveDiagnostics(BaseModel):
     health: Evidence
     services: list[ServiceEvidence] = Field(max_length=MAX_SERVICES)
     services_truncated: bool
+    incidents: IncidentContext
 
 
 def _latency(value):
