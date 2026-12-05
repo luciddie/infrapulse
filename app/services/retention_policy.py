@@ -22,7 +22,8 @@ DEFAULTS = {
     "maintenance_history": (180, 0),
 }
 # Only categories with passing destructive-path tests are eligible.
-SUPPORTED_APPLY = frozenset({"health_checks"})
+SUPPORTED_APPLY = frozenset({"health_checks", "service_checks", "collection_runs",
+                             "device_incidents", "service_incidents"})
 MAX_BATCH = 500
 
 
