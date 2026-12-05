@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from app.database import SessionLocal
+from app.config import settings
+from app.services.maintenance_policy import notification_allowed
 from app.security import enforce_network_policy
 from app.models.device import Device
 from app.services.change_detection import record_changes, snapshot
@@ -35,6 +37,7 @@ def check_device(device_id: int) -> dict:
             raise ValueError("Device not found")
 
         ip_address = device.ip_address
+        device_uid = device.device_uid
 
     enforce_network_policy(ip_address)
 
@@ -61,7 +64,7 @@ def check_device(device_id: int) -> dict:
         if device is None:
             raise ValueError("Device not found")
 
-        if device.ip_address != ip_address:
+        if device.ip_address != ip_address or device.device_uid != device_uid:
             raise ValueError("Device IP changed during health check; retry")
 
         check = create_health_check(
@@ -85,6 +88,7 @@ def check_device(device_id: int) -> dict:
                 timezone.utc
             )
 
+        event_at = check.checked_at
         response = {
             "check_id": check.id,
             "device_id": device_id,
@@ -112,11 +116,11 @@ def check_device(device_id: int) -> dict:
         )
 
         try:
-            notify_incident(
-                incident_event,
-                device_id,
-                ip_address
-            )
+            if (not settings.maintenance_enabled or notification_allowed(
+                device_uid=device_uid, event_kind="device",
+                event_ref=str(response["check_id"]), event_at=event_at
+            )):
+                notify_incident(incident_event, device_id, ip_address)
 
         except Exception as exc:
             logger.warning(
