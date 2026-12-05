@@ -1,4 +1,4 @@
-﻿from uuid import uuid4
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +9,9 @@ from app.database import SessionLocal
 from app.main import app
 from app.models.device import Device
 from app.models.service import Service
+from app.models.health_check import HealthCheck
+from app.models.service_check import ServiceCheck
+from sqlalchemy import select, func
 from app.services import active_diagnostics as probes
 
 
@@ -50,24 +53,25 @@ def path(uid):
 
 @pytest.fixture(autouse=True)
 def prohibit_network(monkeypatch):
+    probes._budget.reset()
     def fail(*args, **kwargs):
         pytest.fail("Unexpected network probe")
-    for name in ("ping_host", "check_tcp", "check_http"):
+    for name in ("ping_host", "check_tcp"):
         monkeypatch.setattr(probes, name, fail)
 
 
 def test_denials(auth, target, monkeypatch):
     client = TestClient(app)
     uid, denied, tcp, http, foreign, disabled, mismatch = target
-    assert client.post(path(uid), json={}).status_code == 401
-    assert client.post(path(denied), headers=auth, json={}).status_code == 403
-    assert client.post(path(uuid4()), headers=auth, json={}).status_code == 404
+    assert client.post(path(uid), json={"confirm": True}).status_code == 401
+    assert client.post(path(denied), headers=auth, json={"confirm": True}).status_code == 403
+    assert client.post(path(uuid4()), headers=auth, json={"confirm": True}).status_code == 404
     for service in (foreign, disabled):
-        assert client.post(path(uid), headers=auth, json={"service_id": service}).status_code == 404
-    assert client.post(path(uid), headers=auth, json={"service_id": mismatch}).status_code == 403
-    assert client.post(path(uid), headers=auth, json={"url": "http://example.org"}).status_code == 422
+        assert client.post(path(uid), headers=auth, json={"confirm": True, "service_id": service}).status_code == 404
+    assert client.post(path(uid), headers=auth, json={"confirm": True, "service_id": mismatch}).status_code == 422
+    assert client.post(path(uid), headers=auth, json={"confirm": True, "url": "http://example.org"}).status_code == 422
     monkeypatch.setattr(settings, "active_diagnostics_enabled", False)
-    assert client.post(path(uid), headers=auth, json={}).status_code == 403
+    assert client.post(path(uid), headers=auth, json={"confirm": True}).status_code == 403
 
 
 def test_mocked_probes(auth, target, monkeypatch):
@@ -80,30 +84,57 @@ def test_mocked_probes(auth, target, monkeypatch):
         calls.append(("tcp", ip, port))
         assert timeout <= 3
         return {"status": "open", "error": "private"}
-    def http_check(url, expected_status, timeout):
-        calls.append(("http", url))
-        assert timeout <= 3
-        return {"status": "healthy", "status_code": 200}
     monkeypatch.setattr(probes, "ping_host", ping)
     monkeypatch.setattr(probes, "check_tcp", tcp_check)
-    monkeypatch.setattr(probes, "check_http", http_check)
+
     client = TestClient(app)
-    for payload, protocol in [({}, "icmp"), ({"service_id": tcp}, "tcp"),
-                              ({"service_id": http}, "http")]:
+    for payload, protocol in [({"confirm": True}, "icmp"), ({"confirm": True, "service_id": tcp}, "tcp")]:
         result = client.post(path(uid), headers=auth, json=payload)
         assert result.status_code == 200, result.text
         assert result.json()["protocol"] == protocol
         assert "error" not in result.json()
         assert result.headers["cache-control"] == "no-store"
-    assert calls == [("icmp", "192.0.2.41"), ("tcp", "192.0.2.41", 443),
-                     ("http", "http://192.0.2.41/")]
+    assert calls == [("icmp", "192.0.2.41"), ("tcp", "192.0.2.41", 443)]
 
 
 def test_capacity(auth, target):
     assert probes._slots.acquire(blocking=False)
     assert probes._slots.acquire(blocking=False)
     try:
-        assert TestClient(app).post(path(target[0]), headers=auth, json={}).status_code == 429
+        assert TestClient(app).post(path(target[0]), headers=auth, json={"confirm": True}).status_code == 429
     finally:
         probes._slots.release()
         probes._slots.release()
+
+
+def test_confirmation_and_http_disabled(auth, target):
+    client = TestClient(app)
+    uid, _, _, http, *_ = target
+    for payload in ({}, {"confirm": False}):
+        assert client.post(path(uid), headers=auth, json=payload).status_code == 422
+    response = client.post(path(uid), headers=auth,
+                           json={"confirm": True, "service_id": http})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "http_probe_unavailable"
+
+
+def test_rate_budget(auth, target):
+    client = TestClient(app)
+    for _ in range(12):
+        assert probes._budget.check("active-probes", 12, 60)[0]
+    response = client.post(path(target[0]), headers=auth, json={"confirm": True})
+    assert response.status_code == 429
+    assert response.json()["detail"] == "probe_rate_exceeded"
+
+def test_probe_does_not_persist_monitoring(auth, target, monkeypatch):
+    uid, _, tcp, *_ = target
+    monkeypatch.setattr(probes, "ping_host", lambda ip: {"status": "online"})
+    monkeypatch.setattr(probes, "check_tcp", lambda *a, **k: {"status": "open"})
+    client = TestClient(app)
+    for payload in ({"confirm": True}, {"confirm": True, "service_id": tcp}):
+        assert client.post(path(uid), headers=auth, json=payload).status_code == 200
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(HealthCheck)) == 0
+        assert db.scalar(select(func.count()).select_from(ServiceCheck)) == 0
+        assert db.scalar(select(Device).where(Device.device_uid == uid)).status == "unknown"
+        assert db.get(Service, tcp).status == "unknown"

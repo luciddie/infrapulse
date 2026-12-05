@@ -1,8 +1,8 @@
-﻿"""Single-target, opt-in operator probes; no monitoring state changes."""
+"""Single-target, opt-in operator probes; no monitoring state changes."""
 from datetime import datetime, timezone
 from ipaddress import IPv4Address
 from threading import BoundedSemaphore
-from urllib.parse import urlsplit
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,16 +12,18 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models.device import Device
 from app.models.service import Service
-from app.security import enforce_network_policy
+from app.security import enforce_network_policy, RateLimiter
 from app.services.icmp import ping_host
 from app.services.tcp_checker import check_tcp
-from app.services.http_checker import check_http
+
 
 _slots = BoundedSemaphore(2)
+_budget = RateLimiter()
 
 
 class ProbeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    confirm: Literal[True]
     service_id: int | None = Field(default=None, gt=0)
 
 
@@ -49,6 +51,9 @@ def run_probe(device_uid: UUID, request: ProbeRequest) -> ProbeResult:
     if not _slots.acquire(blocking=False):
         raise ProbeRejected(429, "probe_capacity_exceeded")
     try:
+        permitted, _ = _budget.check("active-probes", 12, 60)
+        if not permitted:
+            raise ProbeRejected(429, "probe_rate_exceeded")
         with SessionLocal.begin() as db:
             db.execute(text("SET LOCAL statement_timeout = 3000"))
             db.execute(text("SET LOCAL lock_timeout = 500"))
@@ -75,24 +80,25 @@ def run_probe(device_uid: UUID, request: ProbeRequest) -> ProbeResult:
                 if service is None:
                     raise ProbeRejected(404, "service_not_found")
             protocol = service.protocol if service else "icmp"
+            port = service.port if service else None
+            timeout = service.timeout_seconds if service else None
             if protocol == "icmp":
                 raw = ping_host(ip)
             elif protocol == "tcp":
                 raw = check_tcp(ip, service.port, timeout=min(service.timeout_seconds, 3.0))
             elif protocol == "http":
-                try:
-                    parsed = urlsplit(service.url)
-                    if (parsed.scheme not in ("http", "https")
-                            or parsed.hostname != ip or parsed.username is not None
-                            or parsed.password is not None):
-                        raise ValueError("invalid HTTP target")
-                    _ = parsed.port
-                except (ValueError, TypeError):
-                    raise ProbeRejected(403, "target_not_allowed") from None
-                raw = check_http(service.url, expected_status=service.expected_status,
-                                 timeout=min(service.timeout_seconds, 3.0))
+                raise ProbeRejected(422, "http_probe_unavailable")
             else:
                 raise ProbeRejected(422, "unsupported_protocol")
+            db.refresh(device)
+            if device.device_uid != device_uid or device.ip_address != ip:
+                raise ProbeRejected(409, "target_changed")
+            if service is not None:
+                db.refresh(service)
+                if (service.device_id != device.id or not service.enabled
+                        or service.protocol != protocol or service.port != port
+                        or service.timeout_seconds != timeout):
+                    raise ProbeRejected(409, "target_changed")
             return ProbeResult(device_uid=device_uid, ip_address=ip,
                                service_id=request.service_id, protocol=protocol,
                                status=raw["status"], latency_ms=raw.get("latency_ms"),
