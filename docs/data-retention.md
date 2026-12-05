@@ -1,6 +1,6 @@
 # Storage Management and Data Retention
 
-Retention is disabled by default. Health-check history supports explicit opt-in Apply after staging validation. All other datasets remain preview-only until their deletion paths are verified. No HTTP deletion endpoint exists.
+Retention is disabled by default. Five simple history datasets support explicit opt-in Apply after staging validation. The other five remain preview-only. No HTTP deletion endpoint exists.
 
 ## Configuration
 
@@ -14,7 +14,7 @@ RETENTION_POLICY_JSON='{"enabled":true,"mode":"dry_run","interval_seconds":3600,
 
 Restart the application. Each dataset must be explicitly configured. The independent scheduler waits a full interval after startup or leadership acquisition, then rotates one dataset per interval. Leadership is session-based, status is local to the responding process. Preview does not persist run records. Restart resets local scheduler state.
 
-Minimum retention: health/service checks 30 days and latest 100, interface samples 30 days and latest 512, collection runs 30 days and latest 10, resolved incidents 180 days, configuration archives 90 days and latest 10 successful per device, backup attempts 90 days, maintenance history 180 days. Extra protection may retain significantly more data.
+Minimum retention: health/service checks 30 days and latest 100, interface samples 30 days and latest 512, collection runs 30 days and latest 10 per device and collector, preserving both completion-time and insertion-ID order, resolved incidents 180 days, configuration archives 90 days and latest 10 successful per device, backup attempts 90 days, maintenance history 180 days. Extra protection may retain significantly more data.
 
 ## Read-only API
 
@@ -32,7 +32,7 @@ Obsidian Storage Management shows tracked table sizes, estimated row counts, con
 
 Active incidents, latest-N checks, enabled port rules, unresolved notifications, referenced archives, unevaluated backups and maintenance audit evidence have conservative protections. Continuous diff chains can prevent archive eligibility. Suppression audit is excluded from automatic cleanup. Backup capacity limits may still be reached. Preview is advisory and does not reserve rows.
 
-Only health_checks is eligible for Apply. Its deletion and rollback paths passed disposable PostgreSQL integration tests. After reviewing dry-run results and verifying a restorable backup, an operator may explicitly set mode to apply and confirm_irreversible_deletion to true in the deployment policy, with health_checks as the only configured dataset. Coarse table locks may briefly contend with monitoring; measure in staging. No HTTP deletion is possible. Other datasets remain preview-only. Do not bypass the apply allowlist.
+Apply is eligible for health_checks, service_checks, collection_runs, device_incidents and service_incidents. Bounded deletion tests passed for all five; rollback and contention tests cover the shared engine using health_checks. After reviewing dry-run results and verifying a restorable backup, an operator may explicitly set mode to apply and confirm_irreversible_deletion to true in the deployment policy, listing only these supported datasets. Coarse table locks may briefly contend with monitoring; measure in staging. No HTTP deletion is possible. Other datasets remain preview-only. Do not bypass the apply allowlist.
 
 PostgreSQL relation sizes include allocated storage and indexes, not the entire database or free disk capacity. Row estimates depend on statistics. Deleting rows would not guarantee immediate disk reclamation. No automatic VACUUM FULL or filesystem cleanup is performed.
 
