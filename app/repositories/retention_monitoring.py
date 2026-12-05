@@ -32,6 +32,20 @@ def _has_newer(model, subject, stamp, keep, now):
     ).order_by(newer_stamp.desc(), newer.id.desc()).offset(keep - 1).limit(1).correlate(model).exists()
 
 
+def _collection_has_newer(model, keep, now):
+    """Preserve both timestamp and insertion-order floors per collector."""
+    newer = aliased(model)
+    predicates = (newer.device_id == model.device_id,
+                  newer.collector == model.collector,
+                  newer.finished_at <= now)
+    by_time = select(newer.id).where(*predicates,
+        tuple_(newer.finished_at, newer.id) > tuple_(model.finished_at, model.id)
+    ).order_by(newer.finished_at.desc(), newer.id.desc()).offset(keep-1).limit(1).correlate(model).exists()
+    by_id = select(newer.id).where(*predicates, newer.id > model.id
+    ).order_by(newer.id.desc()).offset(keep-1).limit(1).correlate(model).exists()
+    return and_(by_time, by_id)
+
+
 def _open_incident(model, subject, identity):
     # Unknown incident states are conservatively protected as well.
     return select(model.id).where(
@@ -90,5 +104,7 @@ def monitoring_candidates(policy: DatasetPolicy, *, now, batch_size: int):
         raise ValueError("Unsupported monitoring retention dataset")
     timestamp = getattr(model, stamp)
     return stmt.where(timestamp < cutoff, ~protected,
-                      _has_newer(model, subject, stamp, keep, now)
+                      (_collection_has_newer(model, keep, now)
+                       if policy.dataset == "collection_runs" else
+                       _has_newer(model, subject, stamp, keep, now))
                       ).order_by(timestamp, model.id).limit(batch_size)
