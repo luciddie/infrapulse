@@ -25,3 +25,5 @@ from app.models.configuration_backup import ConfigurationBackupAttempt, Configur
 from app.models.configuration_diff import ConfigurationDiffRecord, ConfigurationDriftNotification
 
 from app.models.vlan_inventory import VlanInventoryRecord
+
+from app.models.maintenance import MaintenanceWindow, MaintenanceTarget
