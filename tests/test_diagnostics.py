@@ -146,3 +146,70 @@ def test_passive_snapshot_isolation_and_limits(auth):
     with SessionLocal.begin() as db:
         assert db.scalar(select(func.count()).select_from(HealthCheck)) == 3
         assert db.scalar(select(func.count()).select_from(ServiceCheck)) == 34
+
+
+def test_port_incidents_are_scoped_and_bounded(auth):
+    from app.models.port_alert import PortAlertRuleRecord, PortIncident
+    now = datetime.now(timezone.utc)-timedelta(seconds=10)
+    with SessionLocal.begin() as db:
+        a,b = Device(ip_address="192.0.2.44"),Device(ip_address="192.0.2.45")
+        db.add_all([a,b])
+        db.flush()
+        uid,other_uid = a.device_uid,b.device_uid
+        for i in range(34):
+            rule = PortAlertRuleRecord(device_uid=uid if i<33 else other_uid,
+                collector="snmp",interface_key=str(i+1),expected_name="fixture",
+                kind="link_down",enabled=True,consecutive=2)
+            db.add(rule)
+            db.flush()
+            db.add(PortIncident(rule_id=rule.id,status="open",reason="link_down",started_at=now))
+        rule = PortAlertRuleRecord(device_uid=uid,collector="snmp",
+            interface_key="99",expected_name="resolved",kind="link_down",consecutive=2)
+        db.add(rule)
+        db.flush()
+        db.add(PortIncident(rule_id=rule.id,status="resolved",reason="link_down",
+            started_at=now-timedelta(hours=1),resolved_at=now,recovery_reason="link_up"))
+        resolved_rule_id = rule.id
+    result = collect_passive(uid)
+    assert len(result.incidents.ports) == 32
+    assert result.incidents.ports_truncated
+    assert all(p.source=="port_incidents" and p.timestamp_valid and
+               not p.current_impact_verified for p in result.incidents.ports)
+    assert resolved_rule_id not in {p.subject_id for p in result.incidents.ports}
+    other = collect_passive(other_uid)
+    assert len(other.incidents.ports)==1 and not other.incidents.ports_truncated
+    assert other.incidents.ports[0].incident_id not in {p.incident_id for p in result.incidents.ports}
+
+
+def test_repeatable_read_during_concurrent_update(auth, monkeypatch):
+    from sqlalchemy import event
+    from app.database import engine
+    now = datetime.now(timezone.utc)-timedelta(seconds=10)
+    with SessionLocal.begin() as db:
+        device = Device(ip_address="192.0.2.46")
+        db.add(device)
+        db.flush()
+        uid,device_id = device.device_uid,device.id
+        db.add(HealthCheck(device_id=device_id,status="online",checked_at=now))
+    changed = False
+    def after_select(conn,cursor,statement,parameters,context,executemany):
+        nonlocal changed
+        # The inventory SELECT has already established the read snapshot.
+        if not changed and "FROM devices" in statement and "devices.device_uid" in statement and statement.lstrip().upper().startswith("SELECT"):
+            changed = True
+            with SessionLocal.begin() as writer:
+                d = writer.get(Device,device_id)
+                d.ip_address="192.0.2.47"
+                writer.add(HealthCheck(device_id=device_id,status="no_response",
+                    checked_at=now+timedelta(seconds=1)))
+    event.listen(engine,"after_cursor_execute",after_select)
+    try:
+        result = collect_passive(uid)
+    finally:
+        event.remove(engine,"after_cursor_execute",after_select)
+    assert changed
+    assert result.current_ip=="192.0.2.46"
+    assert result.health.state=="success"
+    latest=collect_passive(uid)
+    assert latest.current_ip=="192.0.2.47"
+    assert latest.health.state=="failure"
