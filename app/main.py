@@ -15,6 +15,7 @@ from app.api.port_incidents import router as port_incidents_router
 from app.api.configuration_backups import router as configuration_backups_router
 from app.api.configuration_diffs import router as configuration_diffs_router
 from app.api.vlan_inventory import router as vlan_inventory_router
+from app.api.maintenance import router as maintenance_router
 from app.api.services import router as services_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
@@ -83,6 +84,7 @@ app.include_router(port_incidents_router, dependencies=[Depends(require_api_key)
 app.include_router(configuration_backups_router, dependencies=[Depends(require_api_key)])
 app.include_router(configuration_diffs_router, dependencies=[Depends(require_api_key)])
 app.include_router(vlan_inventory_router, dependencies=[Depends(require_api_key)])
+app.include_router(maintenance_router, dependencies=[Depends(require_api_key)])
 app.include_router(services_router, dependencies=[Depends(require_api_key)])
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
 app.include_router(metrics_router)
