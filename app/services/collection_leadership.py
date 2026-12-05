@@ -11,12 +11,15 @@ _LOCK = {"namespace": 0x49504652, "purpose": 170}
 
 
 @contextmanager
-def collection_leadership():
+def advisory_leadership(*, purpose: int):
     """Yield a leadership probe, or None if another session owns the lock.
 
     Never reconnect and silently reacquire inside a lease. Closing the physical
     connection releases its session locks even if explicit unlock fails.
     """
+    if purpose not in (170, 174):
+        raise ValueError("Unsupported scheduler leadership purpose")
+    lock = {**_LOCK, "purpose": purpose}
     engine = create_engine(settings.database_url, poolclass=NullPool,
         isolation_level="AUTOCOMMIT", connect_args={
             "connect_timeout": 3,
@@ -28,7 +31,7 @@ def collection_leadership():
     try:
         with engine.connect() as conn:
             acquired = conn.execute(text(
-                "SELECT pg_try_advisory_lock(:namespace, :purpose)"), _LOCK).scalar_one()
+                "SELECT pg_try_advisory_lock(:namespace, :purpose)"), lock).scalar_one()
             if not acquired:
                 yield None
                 return
@@ -57,7 +60,7 @@ def collection_leadership():
                               AND classid = :namespace
                               AND objid = :purpose AND objsubid = 2
                         )
-                    """), {**_LOCK, "pid": backend_pid}).scalar_one()
+                    """), {**lock, "pid": backend_pid}).scalar_one()
                     lost = not owns
                 except Exception:
                     lost = True
@@ -70,8 +73,16 @@ def collection_leadership():
                 # No unlock query on a potentially reconnected session.
                 if owns_lock():
                     try:
-                        conn.execute(text("SELECT pg_advisory_unlock(:namespace, :purpose)"), _LOCK)
+                        conn.execute(text("SELECT pg_advisory_unlock(:namespace, :purpose)"), lock)
                     except Exception:
                         pass
     finally:
         engine.dispose()
+
+
+def collection_leadership():
+    return advisory_leadership(purpose=170)
+
+
+def retention_leadership():
+    return advisory_leadership(purpose=174)
