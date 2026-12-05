@@ -3,7 +3,7 @@
 A crash after Telegram accepts a message but before acknowledgement can
 produce a duplicate. The lease token fences database acknowledgement only.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import logging
 from uuid import UUID, uuid4
@@ -13,7 +13,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models.port_alert import PortNotification
+from app.models.port_alert import PortNotification, PortIncident, PortAlertRuleRecord
+from app.services.maintenance_policy import decide
 from app.services.telegram import send_message
 
 logger = logging.getLogger("infrapulse.port_notifications")
@@ -36,6 +37,18 @@ def enqueue(db, rule, incident, *, now):
     observed = incident.started_at if event == "open" else incident.resolved_at
     if observed is None or now - observed >= MAX_AGE:
         return
+    # A failed policy lookup must not roll back the committed incident transition.
+    # A savepoint isolates suppression audit failures; drop the alert terminally.
+    status = "pending"
+    if settings.maintenance_enabled:
+        try:
+            with db.begin_nested():
+                if decide(db, device_uid=rule.device_uid, event_kind="port_" + event,
+                          event_ref=str(incident.id), event_at=observed, now=now).suppressed:
+                    status = "suppressed"
+        except Exception:
+            logger.warning("Port notification maintenance policy unavailable")
+            status = "failed"
     name = "".join(c if c.isprintable() else " " for c in rule.expected_name)
     reason = incident.reason if event == "open" else incident.recovery_reason
     message = (f"InfraPulse port incident #{incident.id}: {event.upper()}\n"
@@ -43,7 +56,7 @@ def enqueue(db, rule, incident, *, now):
                f"Rule: {rule.kind}\nReason: {reason}\nObserved: {observed.isoformat()}")
     db.execute(insert(PortNotification).values(
         incident_id=incident.id, event=event, message=message[:1024],
-        status="pending", attempts=0, created_at=now, next_attempt_at=now,
+        status=status, attempts=0, created_at=now, next_attempt_at=now,
     ).on_conflict_do_nothing(constraint="uq_port_notification_event"))
 
 
@@ -51,7 +64,7 @@ def enqueue(db, rule, incident, *, now):
 class Delivery:
     id: int
     token: UUID
-    message: str
+    message: str = field(repr=False)
 
 
 def claim_one(db, *, now):
@@ -74,6 +87,36 @@ def claim_one(db, *, now):
     row.lease_until = now + timedelta(seconds=LEASE_SECONDS)
     db.flush()
     return Delivery(row.id, row.lease_token, row.message)
+
+
+def authorize_delivery(db, delivery, *, now):
+    """Check current lease and typed event context immediately before HTTP."""
+    row = db.scalar(select(PortNotification).where(
+        PortNotification.id == delivery.id).with_for_update())
+    if (row is None or row.status != "sending" or row.lease_token != delivery.token
+            or row.lease_until is None or row.lease_until <= now):
+        return False
+    if not settings.maintenance_enabled:
+        return True
+    try:
+        with db.begin_nested():
+            context = db.execute(select(PortIncident, PortAlertRuleRecord)
+                .join(PortAlertRuleRecord, PortIncident.rule_id == PortAlertRuleRecord.id)
+                .where(PortIncident.id == row.incident_id)).one()
+            incident, rule = context
+            observed = incident.started_at if row.event == "open" else incident.resolved_at
+            decision = decide(db, device_uid=rule.device_uid, event_kind="port_" + row.event,
+                              event_ref=str(incident.id), event_at=observed, now=now)
+        if not decision.suppressed:
+            return True
+        row.status = "suppressed"
+    except Exception:
+        logger.warning("Port delivery maintenance policy unavailable")
+        row.status = "failed"
+    row.lease_token = row.lease_until = None
+    row.sent_at = None
+    db.flush()
+    return False
 
 
 def acknowledge(db, delivery, *, success, now):
@@ -108,6 +151,16 @@ def deliver_pending(*, can_dispatch=lambda: True, stop_event=None, sender=send_m
             break
         if not delivery_enabled() or (stop_event is not None and stop_event.is_set()) or not can_dispatch():
             # Leave the lease to expire. Never send after losing dispatch permission.
+            break
+        # No DB transaction remains open during the external request.
+        if settings.maintenance_enabled:
+            with SessionLocal.begin() as db:
+                db.execute(text("SET LOCAL statement_timeout = 3000"))
+                db.execute(text("SET LOCAL lock_timeout = 1000"))
+                allowed = authorize_delivery(db, delivery, now=datetime.now(timezone.utc))
+            if not allowed:
+                continue
+        if not delivery_enabled() or (stop_event is not None and stop_event.is_set()) or not can_dispatch():
             break
         try:
             success = bool(sender(delivery.message))
