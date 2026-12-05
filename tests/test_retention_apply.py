@@ -142,7 +142,7 @@ def test_additional_simple_dataset_apply(apply_fixture, monkeypatch, dataset, mo
         db.add(service)
         db.flush()
         for i in range(keep+8):
-            stamp = old-timedelta(minutes=i)
+            stamp = old-timedelta(minutes=keep+8-i)
             if dataset == "service_checks":
                 row = ServiceCheck(service_id=service.id, status="open", checked_at=stamp)
             elif dataset == "collection_runs":
@@ -169,3 +169,24 @@ def test_additional_simple_dataset_apply(apply_fixture, monkeypatch, dataset, mo
             assert db.scalar(select(func.count()).select_from(model).where(model.status == "open")) == 1
         assert db.scalar(select(func.sum(RetentionRun.deleted_count))) == 8
         assert db.scalar(select(func.count()).select_from(HealthCheck)) == 110
+
+
+def test_collection_preserves_both_orders_and_collectors(apply_fixture):
+    from app.models.topology import CollectionRun
+    from app.services.retention_policy import DatasetPolicy
+    now = datetime.now(timezone.utc)
+    old = now-timedelta(days=40)
+    with SessionLocal.begin() as db:
+        # One older RouterOS run must not be displaced by SNMP history.
+        router = CollectionRun(device_id=apply_fixture, collector="routeros",
+            started_at=old, finished_at=old, outcome="success")
+        db.add(router)
+        # Reverse insertion timestamps: latest-by-ID and latest-by-time
+        # are disjoint, so the union of both floors is protected.
+        for i in range(20):
+            stamp = old-timedelta(minutes=i)
+            db.add(CollectionRun(device_id=apply_fixture, collector="snmp",
+                started_at=stamp, finished_at=stamp, outcome="success"))
+        db.flush()
+        item = DatasetPolicy(dataset="collection_runs", retention_days=30, keep_latest=10)
+        assert db.execute(retention_engine.candidate_statement(item, now=now, batch_size=500)).all() == []
