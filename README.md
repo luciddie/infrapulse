@@ -67,6 +67,15 @@ Existing screenshots show the earlier Obsidian workspace.
 
 See [management API](docs/infrastructure-management.md) for operational limits.
 
+## Network operations and automation (v1.7.0)
+
+- Scheduled collection, port incident alerts and durable notification delivery.
+- Encrypted configuration backups and configuration drift detection.
+- RouterOS VLAN evidence, maintenance windows and suppression audit.
+- Storage Management with read-only previews and explicitly enabled bounded cleanup of five simple history datasets.
+
+New automation is disabled by default; configure authorized targets and API authentication before use. Review [retention operations](docs/data-retention.md) and [maintenance mode](docs/maintenance-mode.md) before deployment. Complex retention datasets remain preview-only.
+
 ## Network intelligence and topology (v1.6.0)
 
 - Explicit, opt-in SNMPv3 and RouterOS read-only collectors for known authorized devices.
