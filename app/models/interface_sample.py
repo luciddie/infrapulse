@@ -2,7 +2,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Numeric, String, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -11,6 +11,7 @@ from app.database import Base
 class InterfaceSample(Base):
     __tablename__ = "interface_samples"
     __table_args__ = (
+        Index("ix_interface_samples_retention_age", "collected_at", "id"),
         UniqueConstraint("interface_id", "collected_at", name="uq_interface_sample_time"),
         CheckConstraint("rx_bytes BETWEEN 0 AND 18446744073709551615", name="ck_sample_rx_bytes"),
         CheckConstraint("tx_bytes BETWEEN 0 AND 18446744073709551615", name="ck_sample_tx_bytes"),
