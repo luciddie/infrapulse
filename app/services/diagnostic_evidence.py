@@ -10,6 +10,7 @@ Freshness = Literal["fresh", "stale", "missing", "future"]
 ObservationState = Literal["success", "failure", "unknown"]
 MAX_SERVICES = 32
 MAX_INCIDENTS_PER_KIND = 32
+MAX_TOPOLOGY_ROWS = 32
 FRESHNESS_SECONDS = 300
 
 
@@ -55,6 +56,55 @@ class IncidentContext(BaseModel):
     ports_truncated: bool
 
 
+class InterfaceEvidence(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    interface_id: int
+    collector: str
+    admin_status: str
+    oper_status: str
+    observed_at: datetime
+    freshness: Freshness
+    identity_verified: Literal[False] = False
+
+
+class NeighborEvidence(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    observation_id: int
+    local_interface_id: int
+    protocol: str
+    remote_device_uid: UUID | None
+    observed_at: datetime
+    expires_at: datetime
+    freshness: Freshness
+    expired: bool
+    forwarding_verified: Literal[False] = False
+
+
+class CollectionEvidence(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    run_id: int
+    collector: str
+    finished_at: datetime
+    freshness: Freshness
+    outcome: Literal["success", "partial", "error"]
+    identity_verified: Literal[False] = False
+
+
+class TopologyContext(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    interfaces: list[InterfaceEvidence] = Field(max_length=MAX_TOPOLOGY_ROWS)
+    neighbors: list[NeighborEvidence] = Field(max_length=MAX_TOPOLOGY_ROWS)
+    collections: list[CollectionEvidence] = Field(max_length=2)
+    interfaces_truncated: bool
+    neighbors_truncated: bool
+    forwarding_verified: Literal[False] = False
+
+
+def classify_freshness(stamp: datetime, now: datetime) -> Freshness:
+    age = (now - stamp).total_seconds()
+    return "future" if age < 0 else "stale" if age > FRESHNESS_SECONDS else "fresh"
+
+
 class PassiveDiagnostics(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     device_uid: UUID
@@ -67,6 +117,7 @@ class PassiveDiagnostics(BaseModel):
     services: list[ServiceEvidence] = Field(max_length=MAX_SERVICES)
     services_truncated: bool
     incidents: IncidentContext
+    topology: TopologyContext
 
 
 def _latency(value):
@@ -76,8 +127,7 @@ def _latency(value):
 def observation(source, row, now):
     if row is None:
         return Evidence(source=source, freshness="missing", state="unknown")
-    age = (now - row.checked_at).total_seconds()
-    freshness = "future" if age < 0 else "stale" if age > FRESHNESS_SECONDS else "fresh"
+    freshness = classify_freshness(row.checked_at, now)
     success = {"online"} if source == "health_checks" else {"open", "healthy"}
     failure = {"no_response"} if source == "health_checks" else {
         "closed", "unhealthy", "unreachable", "timeout"}
