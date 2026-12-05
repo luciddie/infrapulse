@@ -1,6 +1,6 @@
 # Storage Management and Data Retention
 
-Retention is disabled by default. This revision exposes read-only analysis only: Apply remains blocked for every dataset pending destructive-path and concurrency validation. No HTTP deletion endpoint exists.
+Retention is disabled by default. Health-check history supports explicit opt-in Apply after staging validation. All other datasets remain preview-only until their deletion paths are verified. No HTTP deletion endpoint exists.
 
 ## Configuration
 
@@ -32,7 +32,7 @@ Obsidian Storage Management shows tracked table sizes, estimated row counts, con
 
 Active incidents, latest-N checks, enabled port rules, unresolved notifications, referenced archives, unevaluated backups and maintenance audit evidence have conservative protections. Continuous diff chains can prevent archive eligibility. Suppression audit is excluded from automatic cleanup. Backup capacity limits may still be reached. Preview is advisory and does not reserve rows.
 
-The internal simple-history executor is not enabled. Its coarse table locks and atomic audit transaction require integration and contention testing before any activation. Complex datasets are preview-only. Do not bypass the apply allowlist.
+Only health_checks is eligible for Apply. Its deletion and rollback paths passed disposable PostgreSQL integration tests. After reviewing dry-run results and verifying a restorable backup, an operator may explicitly set mode to apply and confirm_irreversible_deletion to true in the deployment policy, with health_checks as the only configured dataset. Coarse table locks may briefly contend with monitoring; measure in staging. No HTTP deletion is possible. Other datasets remain preview-only. Do not bypass the apply allowlist.
 
 PostgreSQL relation sizes include allocated storage and indexes, not the entire database or free disk capacity. Row estimates depend on statistics. Deleting rows would not guarantee immediate disk reclamation. No automatic VACUUM FULL or filesystem cleanup is performed.
 
