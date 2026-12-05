@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security(self):
+        if self.maintenance_enabled and not self.api_auth_enabled:
+            raise ValueError("Maintenance requires API authentication")
         if self.environment == "production" and not self.api_auth_enabled:
             raise ValueError("Production environment requires API_AUTH_ENABLED=true")
         if self.api_auth_enabled:
@@ -44,6 +46,8 @@ class Settings(BaseSettings):
         if self.network_policy_enabled and not networks:
             raise ValueError("Network policy requires at least one allowed CIDR")
         return self
+
+    maintenance_enabled: bool = False
 
     collection_profiles_json: SecretStr = SecretStr('{"enabled":false}')
 

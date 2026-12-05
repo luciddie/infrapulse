@@ -59,7 +59,7 @@ class ConfigurationDriftNotification(Base):
     __tablename__ = "configuration_drift_notifications"
     __table_args__ = (
         Index("ix_drift_notification_due", "status", "next_attempt_at", "current_archive_uid"),
-        CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'expired')", name="ck_drift_notification_status"),
+        CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'expired', 'suppressed')", name="ck_drift_notification_status"),
         CheckConstraint("attempts BETWEEN 0 AND 5", name="ck_drift_notification_attempts"),
         CheckConstraint("(status = 'sending' AND lease_token IS NOT NULL AND lease_until IS NOT NULL) OR (status <> 'sending' AND lease_token IS NULL AND lease_until IS NULL)", name="ck_drift_notification_lease"),
         CheckConstraint("(status = 'sent' AND sent_at IS NOT NULL) OR (status <> 'sent' AND sent_at IS NULL)", name="ck_drift_notification_sent"),

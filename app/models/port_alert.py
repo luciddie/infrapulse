@@ -77,7 +77,7 @@ class PortNotification(Base):
         UniqueConstraint("incident_id", "event", name="uq_port_notification_event"),
         Index("ix_port_notification_due", "status", "next_attempt_at", "id"),
         CheckConstraint("event IN ('open', 'resolved')", name="ck_port_notification_event"),
-        CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'expired')", name="ck_port_notification_status"),
+        CheckConstraint("status IN ('pending', 'sending', 'sent', 'failed', 'expired', 'suppressed')", name="ck_port_notification_status"),
         CheckConstraint("attempts BETWEEN 0 AND 5", name="ck_port_notification_attempts"),
         CheckConstraint("(status = 'sending' AND lease_token IS NOT NULL AND lease_until IS NOT NULL) OR (status <> 'sending' AND lease_token IS NULL AND lease_until IS NULL)", name="ck_port_notification_lease"),
     )

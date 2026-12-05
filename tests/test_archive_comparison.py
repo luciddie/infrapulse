@@ -275,3 +275,40 @@ def test_notification_expiry_and_disabled_delivery(pair, notifications_enabled, 
     with SessionLocal.begin() as db:
         assert claim_one(db, now=now+timedelta(hours=1)) is None
         assert db.get(Notification, new).status == "expired"
+
+
+@pytest.mark.parametrize("before_enqueue", [True, False])
+def test_drift_maintenance_suppression(pair, notifications_enabled, monkeypatch, before_enqueue):
+    from app.models.configuration_diff import ConfigurationDriftNotification as Notification
+    from app.models.maintenance import MaintenanceSuppression
+    from app.repositories.maintenance import create_window
+    from app.services.maintenance_windows import MaintenanceRequest
+    from app.services.configuration_drift import evaluate_one
+    from app.services import drift_notification_outbox as outbox
+    monkeypatch.setattr(settings, "api_auth_enabled", True)
+    monkeypatch.setattr(settings, "maintenance_enabled", True)
+    old, new, keys = pair
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        assert evaluate_one(db, new, keys) == "changed"
+        archive = db.get(ConfigurationArchive, new)
+        start = archive.finished_at if before_enqueue else now
+        def window():
+            return create_window(db, MaintenanceRequest(target_type="device",
+                device_uid=archive.device_uid, ends_at=start+timedelta(hours=1),
+                reason="Test maintenance"), now=start)
+        if before_enqueue:
+            window()
+        outbox.enqueue(db, {"current_archive_uid":new,"status":"changed"},
+                       captured_at=now, now=now, enabled_since=now)
+        if not before_enqueue:
+            window()
+            delivery = outbox.claim_one(db, now=now)
+            assert delivery is not None
+            assert not outbox.authorize_delivery(db, delivery, now=now)
+        row = db.get(Notification, new)
+        assert row.status == "suppressed" and row.lease_token is None
+        audit = db.scalar(select(MaintenanceSuppression))
+        assert audit.event_at == archive.finished_at
+        assert audit.matched_at == ("event" if before_enqueue else "delivery")
+        assert outbox.claim_one(db, now=now+timedelta(hours=2)) is None
