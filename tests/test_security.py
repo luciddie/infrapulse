@@ -3,6 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from unittest.mock import Mock, MagicMock
+from uuid import uuid4
 
 from app.config import Settings, settings
 from app.main import app
@@ -95,7 +96,7 @@ def test_service_denied_before_probe(secured, monkeypatch, protocol):
     session.__enter__.return_value.get.side_effect = [
         SimpleNamespace(enabled=True, device_id=1, protocol=protocol, port=80,
                         url="http://198.51.100.1", timeout_seconds=1, expected_status=200),
-        SimpleNamespace(ip_address="198.51.100.1"),
+        SimpleNamespace(id=1, device_uid=uuid4(), ip_address="198.51.100.1"),
     ]
     monkeypatch.setattr(service_checker, "SessionLocal", lambda: session)
     tcp, http = Mock(), Mock()
