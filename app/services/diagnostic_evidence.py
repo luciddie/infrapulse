@@ -1,0 +1,70 @@
+"""Bounded passive diagnostic evidence; no network I/O."""
+from datetime import datetime
+from math import isfinite
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Freshness = Literal["fresh", "stale", "missing", "future"]
+ObservationState = Literal["success", "failure", "unknown"]
+MAX_SERVICES = 32
+FRESHNESS_SECONDS = 300
+
+
+class Evidence(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    source: Literal["health_checks", "service_checks"]
+    observation_id: int | None = None
+    observed_at: datetime | None = None
+    freshness: Freshness
+    state: ObservationState
+    latency_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    latency_upper_bound_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Legacy rows do not establish which IP/configuration was probed.
+    identity_verified: Literal[False] = False
+
+
+class ServiceEvidence(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    service_id: int
+    protocol: Literal["tcp", "http"]
+    enabled: bool
+    observation: Evidence
+
+
+class PassiveDiagnostics(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    device_uid: UUID
+    current_ip: str
+    observed_at: datetime
+    freshness_seconds: int = FRESHNESS_SECONDS
+    mode: Literal["passive"] = "passive"
+    network_io: Literal[False] = False
+    health: Evidence
+    services: list[ServiceEvidence] = Field(max_length=MAX_SERVICES)
+    services_truncated: bool
+
+
+def _latency(value):
+    return value if value is not None and isfinite(value) and value >= 0 else None
+
+
+def observation(source, row, now):
+    if row is None:
+        return Evidence(source=source, freshness="missing", state="unknown")
+    age = (now - row.checked_at).total_seconds()
+    freshness = "future" if age < 0 else "stale" if age > FRESHNESS_SECONDS else "fresh"
+    success = {"online"} if source == "health_checks" else {"open", "healthy"}
+    failure = {"no_response"} if source == "health_checks" else {
+        "closed", "unhealthy", "unreachable", "timeout"}
+    state = "unknown"
+    if freshness == "fresh":
+        if row.status in success:
+            state = "success"
+        elif row.status in failure:
+            state = "failure"
+    return Evidence(source=source, observation_id=row.id,
+                    observed_at=row.checked_at, freshness=freshness, state=state,
+                    latency_ms=_latency(row.latency_ms),
+                    latency_upper_bound_ms=_latency(getattr(row, "latency_upper_bound_ms", None)))
