@@ -123,10 +123,8 @@ def test_additional_simple_dataset_apply(apply_fixture, monkeypatch, dataset, mo
     from app.models.service_incident import ServiceIncident
     from app.models.topology import CollectionRun
 
-    # These four datasets are not enabled in deployment configuration.
-    allowed = frozenset({dataset})
-    monkeypatch.setattr(retention_policy, "SUPPORTED_APPLY", allowed)
-    monkeypatch.setattr(retention_engine, "SUPPORTED_APPLY", allowed)
+    # Exercise the actual deployment allowlist, not a test override.
+    assert dataset in retention_policy.SUPPORTED_APPLY
     monkeypatch.setattr(settings, "retention_policy_json", SecretStr(json.dumps({
         "enabled": True, "mode": "apply", "confirm_irreversible_deletion": True,
         "batch_size": 5, "datasets": [{"dataset": dataset,
