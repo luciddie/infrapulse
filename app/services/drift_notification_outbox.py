@@ -1,4 +1,5 @@
 """Fresh configuration changes only; delivery is at least once, not exactly once."""
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -10,9 +11,12 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models.configuration_diff import ConfigurationDiffRecord as Record
 from app.models.configuration_diff import ConfigurationDriftNotification as Notification
+from app.models.configuration_backup import ConfigurationArchive as Archive
+from app.services.maintenance_policy import decide
 from app.services.routeros.configuration_snapshot import RESOURCE_NAMES
 from app.services.telegram import send_message
 
+logger = logging.getLogger("infrapulse.drift_notifications")
 MAX_AGE = timedelta(hours=1)
 FRESH_CAPTURE = timedelta(minutes=5)
 MAX_ATTEMPTS = 5
@@ -34,8 +38,22 @@ def enqueue(db, values, *, captured_at, now, enabled_since):
             or not enabled_since <= captured_at <= now
             or now - captured_at > FRESH_CAPTURE):
         return
+    status = "pending"
+    if settings.maintenance_enabled:
+        try:
+            with db.begin_nested():
+                # Resolve trusted archive metadata, not caller-provided identity or plaintext.
+                context = db.execute(select(Archive.device_uid, Archive.finished_at)
+                    .where(Archive.archive_uid == values["current_archive_uid"])).one()
+                if decide(db, device_uid=context.device_uid, event_kind="configuration_drift",
+                          event_ref=str(values["current_archive_uid"]),
+                          event_at=context.finished_at, now=now).suppressed:
+                    status = "suppressed"
+        except Exception:
+            logger.warning("Configuration drift maintenance policy unavailable")
+            status = "failed"
     db.execute(insert(Notification).values(
-        current_archive_uid=values["current_archive_uid"], status="pending",
+        current_archive_uid=values["current_archive_uid"], status=status,
         attempts=0, created_at=now, next_attempt_at=now,
     ).on_conflict_do_nothing(index_elements=[Notification.current_archive_uid]))
 
@@ -78,6 +96,37 @@ def claim_one(db, *, now):
     return Delivery(row.current_archive_uid, row.lease_token, message)
 
 
+def authorize_delivery(db, delivery, *, now):
+    """Check lease and archive capture metadata immediately before HTTP."""
+    row = db.scalar(select(Notification).where(
+        Notification.current_archive_uid == delivery.archive_uid).with_for_update())
+    if (row is None or row.status != "sending" or row.lease_token != delivery.token
+            or row.lease_until is None or row.lease_until <= now):
+        return False
+    if not settings.maintenance_enabled:
+        return True
+    try:
+        with db.begin_nested():
+            context = db.execute(select(Record.device_uid, Archive.finished_at)
+                .join(Archive, Archive.archive_uid == Record.current_archive_uid)
+                .where(Record.current_archive_uid == row.current_archive_uid,
+                       Record.status == "changed", Archive.device_uid == Record.device_uid)).one()
+            decision = decide(db, device_uid=context.device_uid,
+                              event_kind="configuration_drift",
+                              event_ref=str(row.current_archive_uid),
+                              event_at=context.finished_at, now=now)
+        if not decision.suppressed:
+            return True
+        row.status = "suppressed"
+    except Exception:
+        logger.warning("Configuration drift delivery maintenance policy unavailable")
+        row.status = "failed"
+    row.lease_token = row.lease_until = None
+    row.sent_at = None
+    db.flush()
+    return False
+
+
 def acknowledge(db, delivery, *, success, now):
     row = db.scalar(select(Notification).where(
         Notification.current_archive_uid == delivery.archive_uid).with_for_update())
@@ -108,6 +157,15 @@ def deliver_pending(*, can_dispatch=lambda: True, stop_event=None, sender=send_m
         db.execute(text("SET LOCAL lock_timeout = 1000"))
         delivery = claim_one(db, now=datetime.now(timezone.utc))
     if delivery is None or not permitted():
+        return 0
+    if settings.maintenance_enabled:
+        with SessionLocal.begin() as db:
+            db.execute(text("SET LOCAL statement_timeout = 3000"))
+            db.execute(text("SET LOCAL lock_timeout = 1000"))
+            allowed = authorize_delivery(db, delivery, now=datetime.now(timezone.utc))
+        if not allowed:
+            return 0
+    if not permitted():
         return 0
     try:
         success = bool(sender(delivery.message))
