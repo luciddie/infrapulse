@@ -21,8 +21,8 @@ DEFAULTS = {
     "backup_attempts": (90, 0),
     "maintenance_history": (180, 0),
 }
-# Deliberately empty until each deletion path is implemented and tested.
-SUPPORTED_APPLY = frozenset()
+# Only categories with passing destructive-path tests are eligible.
+SUPPORTED_APPLY = frozenset({"health_checks"})
 MAX_BATCH = 500
 
 
