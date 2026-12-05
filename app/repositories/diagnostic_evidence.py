@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select, text
+from sqlalchemy.orm import aliased
 
 from app.database import SessionLocal
 from app.models.device import Device
@@ -12,9 +13,12 @@ from app.models.service_check import ServiceCheck
 from app.models.incident import Incident
 from app.models.service_incident import ServiceIncident
 from app.models.port_alert import PortAlertRuleRecord, PortIncident
+from app.models.topology import NetworkInterface, NeighborObservation, CollectionRun
 from app.services.diagnostic_evidence import (
     MAX_SERVICES, MAX_INCIDENTS_PER_KIND, PassiveDiagnostics, ServiceEvidence,
-    IncidentContext, IncidentEvidence, observation,
+    IncidentContext, IncidentEvidence, observation, MAX_TOPOLOGY_ROWS,
+    InterfaceEvidence, NeighborEvidence, CollectionEvidence, TopologyContext,
+    classify_freshness,
 )
 
 
@@ -45,6 +49,49 @@ def _incident_context(db, device, now):
             for row in rows[:MAX_INCIDENTS_PER_KIND]]
         result[key + "_truncated"] = len(rows) > MAX_INCIDENTS_PER_KIND
     return IncidentContext(**result)
+
+
+def _topology_context(db, device, now):
+    interfaces = db.execute(select(NetworkInterface.id, NetworkInterface.collector,
+        NetworkInterface.admin_status, NetworkInterface.oper_status, NetworkInterface.last_seen)
+        .where(NetworkInterface.device_id == device.id)
+        .order_by(NetworkInterface.last_seen.desc(), NetworkInterface.id.desc())
+        .limit(MAX_TOPOLOGY_ROWS + 1)).all()
+    remote = aliased(Device)
+    neighbors = db.execute(select(NeighborObservation.id,
+        NeighborObservation.local_interface_id, NeighborObservation.protocol,
+        remote.device_uid.label("remote_device_uid"), NeighborObservation.last_seen,
+        NeighborObservation.expires_at)
+        .join(NetworkInterface, NetworkInterface.id == NeighborObservation.local_interface_id)
+        .outerjoin(remote, remote.id == NeighborObservation.remote_device_id)
+        .where(NetworkInterface.device_id == device.id)
+        .order_by(NeighborObservation.last_seen.desc(), NeighborObservation.id.desc())
+        .limit(MAX_TOPOLOGY_ROWS + 1)).all()
+    collections = []
+    for collector in ("snmp", "routeros"):
+        run = db.execute(select(CollectionRun.id, CollectionRun.collector,
+            CollectionRun.finished_at, CollectionRun.outcome)
+            .where(CollectionRun.device_id == device.id, CollectionRun.collector == collector)
+            .order_by(CollectionRun.finished_at.desc(), CollectionRun.id.desc())
+            .limit(1)).one_or_none()
+        if run is not None:
+            collections.append(CollectionEvidence(run_id=run.id, collector=run.collector,
+                finished_at=run.finished_at, outcome=run.outcome,
+                freshness=classify_freshness(run.finished_at, now)))
+    return TopologyContext(
+        interfaces=[InterfaceEvidence(interface_id=row.id, collector=row.collector,
+            admin_status=row.admin_status, oper_status=row.oper_status,
+            observed_at=row.last_seen, freshness=classify_freshness(row.last_seen, now))
+            for row in interfaces[:MAX_TOPOLOGY_ROWS]],
+        neighbors=[NeighborEvidence(observation_id=row.id,
+            local_interface_id=row.local_interface_id, protocol=row.protocol,
+            remote_device_uid=row.remote_device_uid, observed_at=row.last_seen,
+            expires_at=row.expires_at, expired=row.expires_at <= now,
+            freshness=classify_freshness(row.last_seen, now))
+            for row in neighbors[:MAX_TOPOLOGY_ROWS]],
+        collections=collections,
+        interfaces_truncated=len(interfaces) > MAX_TOPOLOGY_ROWS,
+        neighbors_truncated=len(neighbors) > MAX_TOPOLOGY_ROWS)
 
 
 def collect_passive(device_uid: UUID) -> PassiveDiagnostics | None:
@@ -86,4 +133,5 @@ def collect_passive(device_uid: UUID) -> PassiveDiagnostics | None:
             current_ip=device.ip_address, observed_at=now,
             health=observation("health_checks", health, now),
             services=evidence, services_truncated=len(services) > MAX_SERVICES,
-            incidents=_incident_context(db, device, now))
+            incidents=_incident_context(db, device, now),
+            topology=_topology_context(db, device, now))
