@@ -9,9 +9,42 @@ from app.models.device import Device
 from app.models.health_check import HealthCheck
 from app.models.service import Service
 from app.models.service_check import ServiceCheck
+from app.models.incident import Incident
+from app.models.service_incident import ServiceIncident
+from app.models.port_alert import PortAlertRuleRecord, PortIncident
 from app.services.diagnostic_evidence import (
-    MAX_SERVICES, PassiveDiagnostics, ServiceEvidence, observation,
+    MAX_SERVICES, MAX_INCIDENTS_PER_KIND, PassiveDiagnostics, ServiceEvidence,
+    IncidentContext, IncidentEvidence, observation,
 )
+
+
+def _incident_context(db, device, now):
+    # Independent limits: incident coverage is not restricted to the displayed
+    # service subset. Recorded open state is not a live availability verdict.
+    queries = (
+        ("device", "incidents", Incident,
+         select(Incident.id, Incident.device_id.label("subject_id"), Incident.started_at)
+         .where(Incident.device_id == device.id)),
+        ("services", "service_incidents", ServiceIncident,
+         select(ServiceIncident.id, ServiceIncident.service_id.label("subject_id"), ServiceIncident.started_at)
+         .join(Service, Service.id == ServiceIncident.service_id)
+         .where(Service.device_id == device.id)),
+        ("ports", "port_incidents", PortIncident,
+         select(PortIncident.id, PortIncident.rule_id.label("subject_id"), PortIncident.started_at)
+         .join(PortAlertRuleRecord, PortAlertRuleRecord.id == PortIncident.rule_id)
+         .where(PortAlertRuleRecord.device_uid == device.device_uid)),
+    )
+    result = {}
+    for key, source, model, stmt in queries:
+        rows = db.execute(stmt.where(model.status == "open")
+            .order_by(model.started_at.desc(), model.id.desc())
+            .limit(MAX_INCIDENTS_PER_KIND + 1)).all()
+        result[key] = [IncidentEvidence(source=source, incident_id=row.id,
+            subject_id=row.subject_id, started_at=row.started_at,
+            timestamp_valid=row.started_at <= now)
+            for row in rows[:MAX_INCIDENTS_PER_KIND]]
+        result[key + "_truncated"] = len(rows) > MAX_INCIDENTS_PER_KIND
+    return IncidentContext(**result)
 
 
 def collect_passive(device_uid: UUID) -> PassiveDiagnostics | None:
@@ -52,4 +85,5 @@ def collect_passive(device_uid: UUID) -> PassiveDiagnostics | None:
         return PassiveDiagnostics(device_uid=device.device_uid,
             current_ip=device.ip_address, observed_at=now,
             health=observation("health_checks", health, now),
-            services=evidence, services_truncated=len(services) > MAX_SERVICES)
+            services=evidence, services_truncated=len(services) > MAX_SERVICES,
+            incidents=_incident_context(db, device, now))
