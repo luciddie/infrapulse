@@ -24,6 +24,7 @@ class Settings(BaseSettings):
 
     api_auth_enabled: bool = False
     api_key: SecretStr | None = None
+    active_diagnostics_enabled: bool = False
     network_policy_enabled: bool = False
     allowed_networks: str = ""
     rate_limit_enabled: bool = False
@@ -34,6 +35,8 @@ class Settings(BaseSettings):
     def validate_security(self):
         load_retention_policy(self.retention_policy_json.get_secret_value(),
                               api_auth_enabled=self.api_auth_enabled)
+        if self.active_diagnostics_enabled and not (self.api_auth_enabled and self.network_policy_enabled):
+            raise ValueError("Active diagnostics requires API authentication and network policy")
         if self.maintenance_enabled and not self.api_auth_enabled:
             raise ValueError("Maintenance requires API authentication")
         if self.environment == "production" and not self.api_auth_enabled:

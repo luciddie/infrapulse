@@ -1,4 +1,4 @@
-"""Read-only diagnostic API; never dispatches network probes."""
+"""Passive evidence and explicitly requested active diagnostics."""
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
@@ -7,6 +7,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import settings
 from app.repositories.diagnostic_evidence import collect_passive
 from app.services.diagnostic_evidence import PassiveDiagnostics
+from app.services.active_diagnostics import (
+    ProbeRequest, ProbeResult, ProbeRejected, run_probe,
+)
 
 router = APIRouter(prefix="/api/diagnostics", tags=["Diagnostics"])
 
@@ -28,3 +31,15 @@ def passive_diagnostics(device_uid: UUID, response: Response):
     if result is None:
         raise _error(404, "device_not_found")
     return result
+
+
+@router.post("/devices/{device_uid}/probes", response_model=ProbeResult)
+def active_probe(device_uid: UUID, request: ProbeRequest, response: Response):
+    """Run one explicitly selected inventory probe."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return run_probe(device_uid, request)
+    except ProbeRejected as exc:
+        raise _error(exc.status_code, exc.detail) from None
+    except (SQLAlchemyError, ValueError, OSError):
+        raise _error(503, "active_diagnostics_unavailable") from None

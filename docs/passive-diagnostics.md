@@ -16,7 +16,7 @@ Legacy checks do not capture the IP or service configuration at observation time
 
 ## Access and failure
 
-401 for missing/invalid key, 403 if authentication is disabled, 404 for absent device, 422 for invalid UUID, 503 for handled database or normalization failures. Successful responses and handler-generated errors carry Cache-Control: no-store. There is no POST endpoint. Existing global API rate limiting applies when enabled.
+401 for missing/invalid key, 403 if authentication is disabled, 404 for absent device, 422 for invalid UUID, 503 for handled database or normalization failures. Successful responses and handler-generated errors carry Cache-Control: no-store. This GET endpoint remains passive. See active-diagnostics.md for the separate opt-in POST endpoint. Existing global API rate limiting applies when enabled.
 
 The repository uses a read-only repeatable-read transaction with a 3-second per-statement timeout and 500ms lock timeout. These are not an overall request deadline. The response omits raw errors, incident reason text, service URLs and configuration secrets. No migration is required.
 
