@@ -11,6 +11,8 @@ from app.services.port_alert_evaluator import evaluate_port_alerts
 from app.services.port_notification_outbox import deliver_pending
 from app.services.backup_profiles import load_backup_profiles, resolve_backup_profiles
 from app.services.backup_scheduler import BackupScheduler
+from app.services.vlan_profiles import load_vlan_profiles, resolve_vlan_profiles
+from app.services.vlan_scheduler import VlanScheduler
 from app.services.configuration_drift import DriftScheduler
 from app.services.drift_notification_outbox import deliver_pending as deliver_drift_pending
 from time import monotonic
@@ -47,13 +49,17 @@ class CollectionScheduler:
                 raise ValueError("Configuration drift requires enabled backup scheduler")
             backup = BackupScheduler(targets, keyring)
             drift = DriftScheduler(targets, keyring) if settings.configuration_drift_enabled else DriftScheduler()
+            vlan_profiles = load_vlan_profiles(settings.vlan_profiles_json.get_secret_value())
+            if vlan_profiles.enabled and not engine.enabled:
+                raise ValueError("VLAN inventory requires enabled collection scheduler")
+            vlan = VlanScheduler(resolve_vlan_profiles(vlan_profiles, environ=environ))
             self.engine = engine
             COLLECTION_ENABLED.set(int(engine.enabled))
             COLLECTION_TARGETS.set(len(engine.status()))
             self._set_leader(False)
             if not engine.enabled:
                 return
-            self.thread = Thread(target=self._loop, args=(engine, backup, drift),
+            self.thread = Thread(target=self._loop, args=(engine, backup, drift, vlan),
                                  name="infrapulse-collection", daemon=True)
             self.thread.start()
 
@@ -76,7 +82,7 @@ class CollectionScheduler:
                 "targets": engine.status() if engine else [],
             }
 
-    def _loop(self, engine, backup, drift):
+    def _loop(self, engine, backup, drift, vlan):
         stop = engine.stop_event
         while not stop.is_set():
             try:
@@ -116,6 +122,10 @@ class CollectionScheduler:
                                 except Exception:
                                     logger.warning("Configuration drift notification delivery unavailable")
                                 next_drift_delivery = monotonic() + 30
+                            try:
+                                vlan.run_due(can_dispatch=probe, stop_event=stop)
+                            except Exception:
+                                logger.warning("VLAN inventory collection unavailable")
                             delay = engine.seconds_until_due()
                             if stop.wait(min(5.0, max(0.1, delay if delay is not None else 5.0))):
                                 break

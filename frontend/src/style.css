@@ -48,3 +48,7 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 
 /* Keep every navigation entry reachable on shorter desktop viewports. */
 @media(min-width:651px){aside .brand,aside .side-status{flex-shrink:0}aside nav{min-height:0;overflow-y:auto;overflow-x:hidden;flex:0 1 auto;padding:2px 3px 4px;scroll-padding-block:4px}aside nav button{min-width:0;overflow-wrap:anywhere}aside nav button svg{flex-shrink:0}}
+
+/* VLAN evidence cells retain explicit state and stay readable on narrow screens. */
+.vlan-workspace .inventory-tools input{width:100%;min-width:0;background:#1c1c20;border:1px solid #ffffff22;border-radius:10px;padding:10px;color:inherit;font:inherit;box-sizing:border-box}
+.vlan-workspace .table-scroll{max-width:100%}.vlan-workspace .table-scroll h3{margin:8px 0;font-size:14px}.vlan-workspace th{max-width:240px;white-space:normal;overflow-wrap:anywhere}.vlan-workspace td{vertical-align:top}.vlan-evidence{display:block;border:1px solid #ffffff20;background:#ffffff06;border-radius:6px;padding:6px 8px;margin:3px 0;font-weight:600}.vlan-evidence small{display:block;font-weight:400;font-size:10px;color:#a1a1aa;margin-top:3px}.vlan-workspace .panel>p{margin-top:8px;overflow-wrap:anywhere}.vlan-workspace .pagination button{padding:9px 12px;border:1px solid #ffffff22;border-radius:8px;background:#1c1c20}
