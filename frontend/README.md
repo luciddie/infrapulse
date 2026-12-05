@@ -75,3 +75,7 @@ navigation. No actual scan was initiated during these tests.
 - Port history: RX/TX rates, utilization when known, exact raw byte counters, missing-data and quality indicators, recent observed transitions.
 - Refresh reads stored observations; it does not initiate a network poll. Filters are page-local, and the graph is not proof of physical cabling.
 - See [port monitoring](../docs/port-monitoring.md) for collection prerequisites and limitations.
+
+## Workspace features in v1.7.0
+
+The operator workspace includes port incidents, configuration archive metadata and drift comparisons, VLAN inventory, maintenance windows and Storage Management. Storage previews are read-only; deletion is controlled solely by explicit backend deployment policy. No real-network or production deployment claim is made by browser fixtures.
