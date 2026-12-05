@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.0 - Network Operations & Automation
+
+- Opt-in scheduled collection with PostgreSQL leadership (#46).
+- Port incident evaluation and durable notification outbox (#47).
+- Encrypted configuration archives and bounded backup attempts (#48).
+- Configuration drift comparisons and optional notifications (#49).
+- RouterOS VLAN inventory and evidence-based matrix (#50).
+- Maintenance windows, notification suppression and audit history (#51).
+- Storage Management, bounded retention previews and explicit opt-in Apply for five simple history datasets (#52).
+- API, frontend and Helm version synchronization; database migrations through `e7f8a9b0c1d2`.
+
+All new automation is opt-in. Five complex retention categories remain preview-only; no HTTP deletion endpoint exists. Review staging results and verified backups before enabling cleanup. Production deployment, live hardware validation and large-database performance are not claimed.
+
 ## 1.6.0 - Network Intelligence & Topology
 
 - PostgreSQL topology observations, interface inventory and collection history (#39).
