@@ -2,7 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Uuid
+from sqlalchemy import CheckConstraint, DateTime, UniqueConstraint, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -39,3 +39,24 @@ class MaintenanceTarget(Base):
         Uuid(as_uuid=True), ForeignKey("maintenance_windows.window_uid", ondelete="CASCADE"), primary_key=True)
     # No inventory FK: deleting/recreating a device must not erase or transfer history.
     device_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+
+
+class MaintenanceSuppression(Base):
+    __tablename__ = "maintenance_suppressions"
+    __table_args__ = (
+        UniqueConstraint("event_kind", "event_ref", "device_uid", name="uq_maintenance_suppression_event"),
+        Index("ix_maintenance_suppression_decided", "decided_at", "suppression_uid"),
+        Index("ix_maintenance_suppression_window", "window_uid"),
+        CheckConstraint("event_kind IN ('device', 'service', 'port_open', 'port_resolved', 'configuration_drift')", name="ck_maintenance_suppression_kind"),
+        CheckConstraint("event_at <= decided_at", name="ck_maintenance_suppression_time"),
+        CheckConstraint("matched_at IN ('event', 'delivery')", name="ck_maintenance_suppression_match"),
+    )
+
+    suppression_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    window_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("maintenance_windows.window_uid", ondelete="RESTRICT"))
+    device_uid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True))
+    event_kind: Mapped[str] = mapped_column(String(32))
+    event_ref: Mapped[str] = mapped_column(String(64))
+    event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    matched_at: Mapped[str] = mapped_column(String(16))
