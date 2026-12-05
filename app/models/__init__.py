@@ -23,3 +23,5 @@ from app.models.port_alert import PortAlertRuleRecord, PortIncident, PortNotific
 from app.models.configuration_backup import ConfigurationBackupAttempt, ConfigurationArchive
 
 from app.models.configuration_diff import ConfigurationDiffRecord, ConfigurationDriftNotification
+
+from app.models.vlan_inventory import VlanInventoryRecord
