@@ -138,3 +138,40 @@ def test_probe_does_not_persist_monitoring(auth, target, monkeypatch):
         assert db.scalar(select(func.count()).select_from(ServiceCheck)) == 0
         assert db.scalar(select(Device).where(Device.device_uid == uid)).status == "unknown"
         assert db.get(Service, tcp).status == "unknown"
+
+@pytest.mark.parametrize("changed", ["device_ip", "device_uid", "service_port", "service_timeout", "service_enabled"])
+def test_changed_target(auth, target, monkeypatch, changed):
+    from sqlalchemy.orm import Session
+
+    uid, _, tcp, *_ = target
+    original_refresh = Session.refresh
+
+    def changed_refresh(self, instance, *args, **kwargs):
+        original_refresh(self, instance, *args, **kwargs)
+        if isinstance(instance, Device):
+            if changed == "device_ip":
+                instance.ip_address = "192.0.2.99"
+            elif changed == "device_uid":
+                instance.device_uid = uuid4()
+        elif isinstance(instance, Service):
+            if changed == "service_port":
+                instance.port = 8443
+            elif changed == "service_timeout":
+                instance.timeout_seconds = 2.0
+            elif changed == "service_enabled":
+                instance.enabled = False
+
+    monkeypatch.setattr(Session, "refresh", changed_refresh)
+    monkeypatch.setattr(probes, "check_tcp", lambda *a, **k: {"status": "open"})
+    response = TestClient(app).post(path(uid), headers=auth,
+                                    json={"confirm": True, "service_id": tcp})
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "target_changed"
+    assert response.headers["cache-control"] == "no-store"
+    with SessionLocal() as db:
+        device = db.scalar(select(Device).where(Device.device_uid == uid))
+        assert device.ip_address == "192.0.2.41"
+        service = db.get(Service, tcp)
+        assert service.port == 443
+        assert service.timeout_seconds == 3.0
+        assert service.enabled
