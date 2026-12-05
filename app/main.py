@@ -16,6 +16,7 @@ from app.api.configuration_backups import router as configuration_backups_router
 from app.api.configuration_diffs import router as configuration_diffs_router
 from app.api.vlan_inventory import router as vlan_inventory_router
 from app.api.maintenance import router as maintenance_router
+from app.api.storage import router as storage_router
 from app.api.services import router as services_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
@@ -27,6 +28,7 @@ from app.database import check_database
 from app.metrics import MONITORING_ENABLED, MONITORING_INTERVAL_SECONDS
 from app.services.scheduler import scheduler
 from app.services.collection_lifecycle import collection_scheduler
+from app.services.retention_scheduler import retention_scheduler
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -34,15 +36,19 @@ async def lifespan(app: FastAPI):
     MONITORING_INTERVAL_SECONDS.set(settings.monitoring_interval)
     try:
         collection_scheduler.start(settings.collection_profiles_json.get_secret_value())
+        retention_scheduler.start()
         if settings.monitoring_enabled:
             scheduler.start()
         yield
     finally:
         try:
-            collection_scheduler.stop()
+            retention_scheduler.stop()
         finally:
-            scheduler.stop()
-            MONITORING_ENABLED.set(0)
+            try:
+                collection_scheduler.stop()
+            finally:
+                scheduler.stop()
+                MONITORING_ENABLED.set(0)
 
 app = FastAPI(
     title="InfraPulse",
@@ -85,6 +91,7 @@ app.include_router(configuration_backups_router, dependencies=[Depends(require_a
 app.include_router(configuration_diffs_router, dependencies=[Depends(require_api_key)])
 app.include_router(vlan_inventory_router, dependencies=[Depends(require_api_key)])
 app.include_router(maintenance_router, dependencies=[Depends(require_api_key)])
+app.include_router(storage_router, dependencies=[Depends(require_api_key)])
 app.include_router(services_router, dependencies=[Depends(require_api_key)])
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
 app.include_router(metrics_router)

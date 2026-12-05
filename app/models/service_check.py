@@ -2,6 +2,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     String,
+    Index,
     Integer,
     Float,
     Text,
@@ -16,6 +17,10 @@ from app.database import Base
 
 class ServiceCheck(Base):
     __tablename__ = "service_checks"
+    __table_args__ = (
+        Index("ix_service_checks_retention_subject", "service_id", "checked_at", "id"),
+        Index("ix_service_checks_retention_age", "checked_at", "id"),
+    )
 
     id: Mapped[int] = mapped_column(
         primary_key=True,

@@ -55,6 +55,8 @@ class NeighborObservation(Base):
 class CollectionRun(Base):
     __tablename__ = "collection_runs"
     __table_args__ = (
+        Index("ix_collection_runs_retention_subject", "device_id", "finished_at", "id"),
+        Index("ix_collection_runs_retention_age", "finished_at", "id"),
         Index("ix_collection_runs_device_id_id", "device_id", "id"),
         CheckConstraint("outcome IN ('success', 'partial', 'error')", name="ck_collection_run_outcome"),
         CheckConstraint("finished_at >= started_at", name="ck_collection_run_time"),

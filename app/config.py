@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import SecretStr, Field, model_validator
 from sqlalchemy.engine import URL
+from app.services.retention_policy import load_retention_policy
 
 
 class Settings(BaseSettings):
@@ -31,6 +32,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security(self):
+        load_retention_policy(self.retention_policy_json.get_secret_value(),
+                              api_auth_enabled=self.api_auth_enabled)
         if self.maintenance_enabled and not self.api_auth_enabled:
             raise ValueError("Maintenance requires API authentication")
         if self.environment == "production" and not self.api_auth_enabled:
@@ -47,6 +50,7 @@ class Settings(BaseSettings):
             raise ValueError("Network policy requires at least one allowed CIDR")
         return self
 
+    retention_policy_json: SecretStr = SecretStr('{"enabled":false}')
     maintenance_enabled: bool = False
 
     collection_profiles_json: SecretStr = SecretStr('{"enabled":false}')

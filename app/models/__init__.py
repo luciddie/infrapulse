@@ -27,3 +27,5 @@ from app.models.configuration_diff import ConfigurationDiffRecord, Configuration
 from app.models.vlan_inventory import VlanInventoryRecord
 
 from app.models.maintenance import MaintenanceWindow, MaintenanceTarget, MaintenanceSuppression
+
+from app.models.retention import RetentionRun
