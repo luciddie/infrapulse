@@ -2,6 +2,8 @@ import {test,expect} from '@playwright/test';
 
 test('storage management presents bounded previews without writes',async({page})=>{
  const requests:string[]=[];
+ await page.route('**/ready',r=>r.fulfill({json:{status:'ready'}}));
+ await page.route('**/api/**',r=>r.fulfill({json:{devices:[],total:0,online:0,offline:0,unknown:0}}));
  await page.route('**/api/storage/**',async route=>{
   const req=route.request();const path=new URL(req.url()).pathname;requests.push(req.method());
   const dataset={dataset:'health_checks',configured:true,enabled:true,retention_days:30,keep_latest:100,minimum_retention_days:30,minimum_keep_latest:100,apply_supported:false};
@@ -16,7 +18,13 @@ test('storage management presents bounded previews without writes',async({page})
  await expect(page.getByRole('heading',{name:'Storage Management',exact:true})).toBeVisible();
  await expect(page.getByRole('table',{name:'Tracked relation sizes'})).toBeVisible();
  await expect(page.getByRole('table',{name:'Retention dataset policies'})).toContainText('Preview only');
- await page.getByRole('button',{name:'Run dry-run preview'}).click();
+ const dataset=page.getByLabel('Preview dataset');
+ await expect(dataset).toBeEnabled();
+ await dataset.selectOption('health_checks');
+ await expect(dataset).toHaveValue('health_checks');
+ const preview=page.getByRole('button',{name:'Run dry-run preview'});
+ await expect(preview).toBeEnabled();
+ await preview.click();
  await expect(page.getByText('health checks · 100+ candidate rows')).toBeVisible();
  await expect(page.getByText('Preview only — apply unavailable. Deleted: 0.')).toBeVisible();
  expect(requests.length).toBeGreaterThanOrEqual(5);

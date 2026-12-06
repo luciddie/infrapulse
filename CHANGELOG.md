@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.0 - Network Intelligence & Diagnostics
+
+- Authenticated passive diagnostics with bounded recorded health, service, incident and topology evidence (#54).
+- Explicit, opt-in ICMP and configured TCP probes with target policy, confirmation and bounded execution (#55).
+- Deterministic incident hypotheses with evidence references, alternatives and missing evidence (#56).
+- Explicit versioned diagnostic snapshots, cursor pagination and read-only retention preview (#57).
+- Obsidian Diagnostics workspace with evidence, probe confirmation, correlation and history (#58).
+- Network Operations dashboard with recorded inventory/service counts, open incident records and recent snapshot metadata (#59).
+- Synchronize application, frontend and Helm versions to 1.8.0.
+- Database migration f8a9b0c1d2e3 adds diagnostic_runs. Back up before upgrading; downgrade removes saved diagnostic history.
+
+Active diagnostics is disabled by default. Recorded statuses are not live reachability or historical uptime; hypotheses do not establish root cause. HTTP active probes are not supported. No production deployment or real hardware validation is claimed.
+
 ## 1.7.0 - Network Operations & Automation
 
 - Opt-in scheduled collection with PostgreSQL leadership (#46).

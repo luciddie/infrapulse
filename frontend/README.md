@@ -79,3 +79,12 @@ navigation. No actual scan was initiated during these tests.
 ## Workspace features in v1.7.0
 
 The operator workspace includes port incidents, configuration archive metadata and drift comparisons, VLAN inventory, maintenance windows and Storage Management. Storage previews are read-only; deletion is controlled solely by explicit backend deployment policy. No real-network or production deployment claim is made by browser fixtures.
+
+## Workspace features in v1.8.0
+
+- Diagnostics: select a loaded inventory UUID or open diagnostics from the device inspector. Read recorded evidence and correlation hypotheses without network probes.
+- Active probes require explicit confirmation; only ICMP and configured TCP services are supported. Optional persistence creates a new saved probe snapshot.
+- History: filter and paginate saved snapshots; inspect the versioned JSON result. Passive/correlation save collects a new snapshot.
+- Operations: authenticated read-only inventory/service status distributions, open incident counts and latest 20 saved snapshot metadata. No historical uptime or real-time reachability is inferred.
+- API keys remain in browser memory. Failed or uncertain probe requests are not automatically retried; inspect history before retrying. Uncertainty acknowledgement is scoped to the mounted component.
+- Browser tests intercept API responses; live hardware validation is not claimed.
