@@ -1,0 +1,45 @@
+import {test,expect} from '@playwright/test';
+const stamp='2026-12-05T00:00:00Z';
+const snapshot={run_uid:'98765432-1234-4234-8234-123456789012',device_uid:'12345678-1234-4234-8234-123456789012',kind:'passive',created_at:stamp,observed_at:stamp,schema_version:1};
+const overview={observed_at:stamp,devices:{total:9,online:6,offline:2,unknown:1},services:{total:5,enabled:4,disabled:1,recorded_healthy:2,recorded_failed:1,unknown:1},open_incidents:{device:1,service:2,port:3},recent_snapshots:[snapshot],recent_snapshots_truncated:false};
+test('operations authentication, recorded counts and read-only refresh',async({page})=>{
+ const requests:string[]=[];
+ await page.route('**/ready',r=>r.fulfill({json:{status:'ready'}}));
+ await page.route('**/api/**',r=>r.fulfill({json:{devices:[],total:0}}));
+ await page.route('**/api/operations/overview',async r=>{
+  requests.push(r.request().method());
+  expect(r.request().headers()['x-api-key']).toBe('test-key');
+  await r.fulfill({json:overview});
+ });
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Operations',exact:true}).click();
+ await expect(page.getByText('Enter an API key in Settings to use Operations.')).toBeVisible();
+ expect(requests).toEqual([]);
+ await page.getByRole('region',{name:'Network operations'}).getByRole('button',{name:'Connection settings',exact:true}).click();
+ await page.getByLabel('API key',{exact:true}).fill('test-key');
+ await page.getByRole('button',{name:'Apply key'}).click();
+ await page.getByRole('navigation').getByRole('button',{name:'Operations',exact:true}).click();
+ await expect(page.getByRole('img',{name:'Recorded device status: Online 6, Offline 2, Unknown 1'})).toBeVisible();
+ await expect(page.getByRole('img',{name:'Enabled service status: Recorded healthy 2, Recorded failed 1, Unknown 1'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Port incidents 3',exact:true})).toBeVisible();
+ await page.getByText('Snapshot metadata',{exact:true}).click();
+ await expect(page.getByText('Run UUID: '+snapshot.run_uid)).toBeVisible();
+ await page.getByRole('button',{name:'Refresh overview'}).click();
+ await expect.poll(()=>requests.length).toBe(2);
+ expect(requests).toEqual(['GET','GET']);
+});
+test('failed overview does not fabricate zero counts and supports retry',async({page})=>{
+ let calls=0;
+ await page.route('**/ready',r=>r.fulfill({json:{status:'ready'}}));
+ await page.route('**/api/**',r=>r.fulfill({json:{devices:[],total:0}}));
+ await page.route('**/api/operations/overview',r=>++calls===1?r.fulfill({status:503,json:{detail:'unavailable'}}):r.fulfill({json:overview}));
+ await page.goto('/');
+ await page.getByRole('navigation').getByRole('button',{name:'Settings',exact:true}).click();
+ await page.getByLabel('API key',{exact:true}).fill('test-key');
+ await page.getByRole('button',{name:'Apply key'}).click();
+ await page.getByRole('navigation').getByRole('button',{name:'Operations',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('Operations overview unavailable (503).');
+ await expect(page.getByText('Inventory devices',{exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Retry overview'}).click();
+ await expect(page.getByText('Inventory devices',{exact:true})).toBeVisible();
+});
