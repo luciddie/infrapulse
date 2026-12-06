@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Dataset = Literal["health_checks", "service_checks", "interface_samples",
                   "collection_runs", "device_incidents", "service_incidents",
                   "port_incidents", "configuration_archives", "backup_attempts",
-                  "maintenance_history"]
+                  "maintenance_history", "diagnostic_runs"]
 DEFAULTS = {
     "health_checks": (30, 100),
     "service_checks": (30, 100),
@@ -20,6 +20,7 @@ DEFAULTS = {
     "configuration_archives": (90, 10),
     "backup_attempts": (90, 0),
     "maintenance_history": (180, 0),
+    "diagnostic_runs": (30, 0),
 }
 # Only categories with passing destructive-path tests are eligible.
 SUPPORTED_APPLY = frozenset({"health_checks", "service_checks", "collection_runs",
