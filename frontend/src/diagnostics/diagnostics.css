@@ -1,0 +1,11 @@
+﻿.diagnostic-stack {display:grid;gap:16px;min-width:0;}
+.diagnostic-fields {display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:8px 16px;margin:12px 0;}
+.diagnostic-fields dt {opacity:.72;}
+.diagnostic-fields dd {margin:0;overflow-wrap:anywhere;}
+.diagnostic-stack details {border-top:1px solid rgba(128,140,160,.25);padding:12px 0;}
+.diagnostic-stack summary {cursor:pointer;overflow-wrap:anywhere;}
+.diagnostic-stack h3 {margin-top:16px;}
+@media(max-width:600px){.diagnostic-fields{grid-template-columns:1fr;gap:4px;}.diagnostic-fields dd{margin-bottom:8px;}}
+.diagnostic-json {white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font-size:12px;}
+.diagnostic-stack label {display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.diagnostic-stack input[type=checkbox] {width:auto;}

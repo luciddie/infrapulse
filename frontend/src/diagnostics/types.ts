@@ -1,0 +1,40 @@
+﻿export type Kind = 'passive' | 'active' | 'correlation';
+export type Evidence = {
+ source: string; observation_id: number | null; observed_at: string | null;
+ freshness: 'fresh' | 'stale' | 'missing' | 'future';
+ state: 'success' | 'failure' | 'unknown'; latency_ms: number | null;
+ latency_upper_bound_ms: number | null; identity_verified: false;
+};
+export type ServiceEvidence = {
+ service_id: number; protocol: 'tcp' | 'http'; enabled: boolean; observation: Evidence;
+};
+export type Passive = {
+ device_uid: string; current_ip: string; observed_at: string; freshness_seconds: number;
+ mode: 'passive'; network_io: false; health: Evidence; services: ServiceEvidence[];
+ services_truncated: boolean;
+ incidents: {device: Incident[]; services: Incident[]; ports: Incident[];
+ device_truncated: boolean; services_truncated: boolean; ports_truncated: boolean};
+ topology: {interfaces: InterfaceEvidence[]; neighbors: NeighborEvidence[];
+ collections: CollectionEvidence[]; interfaces_truncated: boolean; neighbors_truncated: boolean;
+ forwarding_verified: false};
+};
+export type Incident = {source: string; incident_id: number; subject_id: number;
+ started_at: string; timestamp_valid: boolean; recorded_status: 'open'; current_impact_verified: false};
+export type InterfaceEvidence = {interface_id: number; collector: string; admin_status: string;
+ oper_status: string; observed_at: string; freshness: Evidence['freshness']; identity_verified: false};
+export type NeighborEvidence = {observation_id: number; local_interface_id: number; protocol: string;
+ remote_device_uid: string | null; observed_at: string; expires_at: string;
+ freshness: Evidence['freshness']; expired: boolean; forwarding_verified: false};
+export type CollectionEvidence = {run_id: number; collector: string; finished_at: string;
+ freshness: Evidence['freshness']; outcome: string; identity_verified: false};
+export type Probe = {device_uid: string; ip_address: string; service_id: number | null;
+ protocol: string; status: string; latency_ms: number | null; status_code: number | null; observed_at: string};
+export type Hypothesis = {code: string; evidence: {source: string; observation_id: number}[];
+ alternatives: string[]; limitations: string[]; root_cause_confirmed: false};
+export type Correlation = {device_uid: string; observed_at: string; hypotheses: Hypothesis[];
+ missing_evidence: string[]; truncated: boolean; network_io: false};
+export type HistoryEntry = {run_uid: string; device_uid: string; kind: Kind; created_at: string;
+ observed_at: string; schema_version: number; result: Record<string, unknown>};
+export type HistoryPage = {entries: HistoryEntry[]; has_more: boolean};
+export type DeviceOption = {id: number; device_uid?: string; ip_address: string;
+ hostname: string | null; display_name?: string | null};
