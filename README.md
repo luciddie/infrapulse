@@ -67,6 +67,16 @@ Existing screenshots show the earlier Obsidian workspace.
 
 See [management API](docs/infrastructure-management.md) for operational limits.
 
+## Network intelligence and diagnostics (v1.8.0)
+
+- Diagnostics: recorded evidence with freshness, provenance and explicit unknown states.
+- Operator-confirmed ICMP and configured TCP probes, disabled by default.
+- Incident correlation: bounded hypotheses, alternatives and missing evidence, not confirmed root causes.
+- Explicit saved diagnostic snapshots with history filters and pagination.
+- Network Operations: global recorded device/service counts, open incident counts and recent saved snapshot metadata.
+
+Diagnostics and Operations require API authentication. Active diagnostics also requires enabled network policy and explicit authorized targets. No automatic remediation or arbitrary command execution is provided. See [diagnostics and operations API](docs/diagnostics-operations.md) for request formats, upgrade and safety boundaries. Existing screenshots show earlier lab versions.
+
 ## Network operations and automation (v1.7.0)
 
 - Scheduled collection, port incident alerts and durable notification delivery.
