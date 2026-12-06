@@ -1,10 +1,16 @@
 """Passive evidence and explicitly requested active diagnostics."""
 from uuid import UUID
+from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response, Query
+from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
+from app.repositories.diagnostic_history import (
+    HistoryEntry, HistoryPage, DiagnosticKind, save_result, get_history_entry, list_history,
+)
 from app.repositories.diagnostic_evidence import collect_passive
 from app.services.diagnostic_evidence import PassiveDiagnostics
 from app.services.incident_correlation import CorrelationResult, correlate
@@ -59,3 +65,68 @@ def device_correlation(device_uid: UUID, response: Response):
         return correlate(snapshot)
     except (SQLAlchemyError, ValueError):
         raise _error(503, "diagnostic_evidence_unavailable") from None
+
+class HistoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: DiagnosticKind
+    probe: ProbeRequest | None = None
+
+    @model_validator(mode="after")
+    def validate_probe(self):
+        if (self.kind == "active") != (self.probe is not None):
+            raise ValueError("Probe configuration required only for active history")
+        return self
+
+
+def _history_auth(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if not settings.api_auth_enabled:
+        raise _error(403, "Diagnostics requires API authentication")
+
+
+@router.post("/devices/{device_uid}/history", response_model=HistoryEntry, status_code=201)
+def create_history_entry(device_uid: UUID, request: HistoryRequest, response: Response):
+    """Explicitly collect and persist a server-generated diagnostic result."""
+    _history_auth(response)
+    try:
+        if request.kind == "active":
+            result = run_probe(device_uid, request.probe)
+        else:
+            result = collect_passive(device_uid)
+            if result is None:
+                raise _error(404, "device_not_found")
+            if request.kind == "correlation":
+                result = correlate(result)
+        return save_result(result)
+    except ProbeRejected as exc:
+        raise _error(exc.status_code, exc.detail) from None
+    except (SQLAlchemyError, ValueError, OSError):
+        raise _error(503, "diagnostic_history_unavailable") from None
+
+
+@router.get("/devices/{device_uid}/history", response_model=HistoryPage)
+def device_history(device_uid: UUID, response: Response,
+                   kind: DiagnosticKind | None = None,
+                   since: datetime | None = None, until: datetime | None = None,
+                   limit: int = Query(default=20, ge=1, le=100),
+                   before: UUID | None = None):
+    _history_auth(response)
+    try:
+        return list_history(device_uid, kind=kind, since=since, until=until,
+                            limit=limit, before=before)
+    except ValueError:
+        raise _error(422, "invalid_history_filter") from None
+    except SQLAlchemyError:
+        raise _error(503, "diagnostic_history_unavailable") from None
+
+
+@router.get("/devices/{device_uid}/history/{run_uid}", response_model=HistoryEntry)
+def history_entry(device_uid: UUID, run_uid: UUID, response: Response):
+    _history_auth(response)
+    try:
+        result = get_history_entry(device_uid, run_uid)
+    except SQLAlchemyError:
+        raise _error(503, "diagnostic_history_unavailable") from None
+    if result is None:
+        raise _error(404, "history_entry_not_found")
+    return result

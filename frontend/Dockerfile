@@ -9,7 +9,7 @@ FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28
 # Apply security fixes from the pinned base image Alpine release repositories.
 USER root
 RUN apk del --no-network nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt \
-    && apk add --no-cache nginx=1.30.8-r1 \
+    && apk add --no-cache 'nginx>=1.30.8-r1' \
     && apk upgrade --no-cache
 USER 101
 COPY nginx.conf /etc/nginx/conf.d/default.conf

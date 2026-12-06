@@ -29,3 +29,4 @@ from app.models.vlan_inventory import VlanInventoryRecord
 from app.models.maintenance import MaintenanceWindow, MaintenanceTarget, MaintenanceSuppression
 
 from app.models.retention import RetentionRun
+from app.models.diagnostic_run import DiagnosticRun

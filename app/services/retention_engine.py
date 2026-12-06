@@ -22,6 +22,7 @@ from app.repositories.retention_monitoring import monitoring_candidates, MONITOR
 from app.repositories.retention_incidents import incident_candidates, INCIDENT_DATASETS
 from app.repositories.retention_archives import archive_candidates, attempt_candidates
 from app.repositories.retention_maintenance import maintenance_candidates
+from app.repositories.retention_diagnostics import diagnostic_candidates
 from app.services.retention_policy import load_retention_policy, SUPPORTED_APPLY
 
 MAX_RUNS = 100000
@@ -62,6 +63,8 @@ def candidate_statement(policy, *, now, batch_size):
         return attempt_candidates(policy, **args)
     if policy.dataset == "maintenance_history":
         return maintenance_candidates(policy, **args)
+    if policy.dataset == "diagnostic_runs":
+        return diagnostic_candidates(policy, **args)
     raise ValueError("Unsupported dataset")
 
 
