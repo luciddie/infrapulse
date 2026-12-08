@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.0 - Cosmos Stay Hotel Infrastructure Deployment
+
+- Native Windows Network Agent (`agent/windows_agent.py`) with automatic physical interface selection, VPN/WSL/Docker adapter exclusion, OS route verification, segmented `/24` scanning preserving `/20` boundary hosts, real-time progress, cancellation, and `X-Agent-Token` authentication.
+- Device Intelligence multi-signal classifier (`app/services/device_classifier.py`) supporting all 13 hotel/infrastructure categories, confidence & source tracking, manual override preservation, and strict prohibition against guessing models from MAC OUI alone.
+- Hotel Room Mapping (`app/models/hotel.py`, `app/api/hotel.py`) with `Hotel -> Building -> Section -> Floor -> Room -> Zone -> Device` hierarchy, CSV registry import, and confirmed MAC-based device binding.
+- Notifications Center (`app/services/notifications_center.py`) with deduplication, cooldown, maintenance suppression, channel readiness reporting, and dry-run test endpoint.
+- Read-only Integrations & Hotel Summary Report API (`app/api/integrations.py`) and Obsidian Hotel NOC UI pages (`Network Agents`, `Hotel Rooms`, `Switches`, `Access Points`, `IP Phones`, `Televisions`, `Reports`, `Integrations`).
+- Deployment reliability fixes: `app` healthchecks, `depends_on: service_healthy`, nginx `X-Agent-Token` forwarding, log rotation, and `scripts/hotel/infrapulse-ctl.ps1` operational CLI.
+- Database migrations `a1b2c3d4e5f6` and `b2c3d4e5f6a7`.
+
 ## 1.8.0 - Network Intelligence & Diagnostics
 
 - Authenticated passive diagnostics with bounded recorded health, service, incident and topology evidence (#54).
