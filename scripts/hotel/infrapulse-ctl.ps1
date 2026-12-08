@@ -7,13 +7,14 @@
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("Start", "Stop", "Restart", "Status", "Backup", "Restore", "Install-StartupTask")]
+    [ValidateSet("Start", "Stop", "Restart", "Status", "Backup", "Restore", "Install-StartupTask", "Install-Agent", "Uninstall-Agent")]
     [string]$Action,
 
     [string]$ComposeDir = "C:\AI\InfraPulse-v180-demo",
     [string]$ComposeFile = "compose.yml",
     [string]$BackupDir = "C:\AI\InfraPulse-backups",
-    [string]$BackupFile = ""
+    [string]$BackupFile = "",
+    [string]$RepoDir = "C:\AI\InfraPulse-v190"
 )
 
 $ErrorActionPreference = "Stop"
@@ -115,5 +116,18 @@ switch ($Action) {
         $settingsObj = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
         Register-ScheduledTask -TaskName $taskName -Action $actionObj -Trigger $triggerObj -Settings $settingsObj -Force | Out-Null
         Write-Host "Registered startup task: $taskName"
+    }
+    "Install-Agent" {
+        $agentRunner = Join-Path $RepoDir "scripts\hotel\start-agent.ps1"
+        $taskName = "InfraPulse-Windows-Agent"
+        $actionObj = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$agentRunner`" -RepoDir `"$RepoDir`""
+        $triggerObj = New-ScheduledTaskTrigger -AtLogOn
+        $settingsObj = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        Register-ScheduledTask -TaskName $taskName -Action $actionObj -Trigger $triggerObj -Settings $settingsObj -Force | Out-Null
+        Write-Host "Registered Windows Agent task: $taskName"
+    }
+    "Uninstall-Agent" {
+        Unregister-ScheduledTask -TaskName "InfraPulse-Windows-Agent" -Confirm:$false -ErrorAction SilentlyContinue
+        Write-Host "Unregistered Windows Agent task: InfraPulse-Windows-Agent"
     }
 }

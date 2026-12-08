@@ -221,27 +221,55 @@ export function CategoryFleetPage({
   onChanged: () => void;
 }) {
   const [devices, setDevices] = useState<Array<Record<string, unknown>>>([]);
+  const [tvCandidates, setTvCandidates] = useState<{
+    confirmed: number;
+    probable: number;
+    unidentified: number;
+    candidates: Array<{
+      device_id: number;
+      ip_address: string;
+      mac_address: string | null;
+      vendor: string | null;
+      tv_state: string;
+      evidence: Array<{ signal: string; value: string; weight: string }>;
+    }>;
+  } | null>(null);
   const [busy, setBusy] = useState(true);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
     const c = new AbortController();
-    fetch('/api/devices?limit=500&category=' + encodeURIComponent(category), {
-      headers: apiKey ? { 'X-API-Key': apiKey } : {},
-      signal: c.signal,
-      cache: 'no-store',
-    })
-      .then((r) => {
-        if (!r.ok) throw new Error(`Failed to load ${title} (${r.status})`);
-        return r.json();
+    const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
+    const fetches: Array<Promise<void>> = [
+      fetch('/api/devices?limit=500&category=' + encodeURIComponent(category), {
+        headers,
+        signal: c.signal,
+        cache: 'no-store',
       })
-      .then((d: { devices: Array<Record<string, unknown>> }) => {
-        if (!c.signal.aborted) {
-          setDevices(d.devices);
-          setErr('');
-        }
-      })
+        .then((r) => {
+          if (!r.ok) throw new Error(`Failed to load ${title} (${r.status})`);
+          return r.json();
+        })
+        .then((d: { devices: Array<Record<string, unknown>> }) => {
+          if (!c.signal.aborted) {
+            setDevices(d.devices);
+            setErr('');
+          }
+        }),
+    ];
+    if (category === 'Smart TV') {
+      fetches.push(
+        fetch('/api/hotel/sber-tv-candidates', { headers, signal: c.signal, cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!c.signal.aborted && d) setTvCandidates(d);
+          })
+      );
+    } else {
+      setTvCandidates(null);
+    }
+    Promise.all(fetches)
       .catch((e) => {
         if (!c.signal.aborted) setErr(e instanceof Error ? e.message : 'Load failed');
       })
@@ -330,6 +358,42 @@ export function CategoryFleetPage({
           </div>
         )}
       </section>
+      {tvCandidates && (
+        <section className="panel workspace-table">
+          <h2>
+            Sber TV Identification Evidence (Confirmed: {tvCandidates.confirmed} / Probable:{' '}
+            {tvCandidates.probable} / Unidentified: {tvCandidates.unidentified})
+          </h2>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>IP</th>
+                  <th>MAC</th>
+                  <th>Vendor</th>
+                  <th>State</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tvCandidates.candidates.slice(0, 50).map((c) => (
+                  <tr key={c.device_id}>
+                    <td>{c.ip_address}</td>
+                    <td>{c.mac_address ?? '-'}</td>
+                    <td>{c.vendor ?? '-'}</td>
+                    <td>{c.tv_state}</td>
+                    <td>
+                      {c.evidence.length
+                        ? c.evidence.map((e) => `${e.signal}:${e.value}`).join(', ')
+                        : 'No TV signals'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </section>
   );
 }

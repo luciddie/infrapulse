@@ -7,13 +7,14 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.device import Device
-from app.models.hotel import HotelRoom
+from app.models.hotel import HotelRoom, HotelRoomAssignment
 from app.repositories import hotel as repo
 from app.services.device_classifier import (
     VALID_CATEGORIES,
     ClassificationResult,
     apply_classification,
     classify_all_devices,
+    evaluate_tv_evidence,
 )
 
 router = APIRouter(prefix="/api/hotel", tags=["Hotel Room Mapping"])
@@ -138,6 +139,44 @@ def classify_devices_endpoint(db: Session = Depends(get_db)):
     summary = classify_all_devices(db)
     db.commit()
     return summary
+
+
+@router.get("/sber-tv-candidates")
+def list_sber_tv_candidates(db: Session = Depends(get_db)):
+    devices = list(
+        db.scalars(
+            select(Device)
+            .where(
+                (Device.category == "Smart TV")
+                | (Device.vendor.ilike("%shiyuan%"))
+                | (Device.category == "Unknown")
+                | (Device.category.is_(None))
+            )
+            .order_by(Device.ip_address.asc())
+        )
+    )
+    assignments = {
+        a.device_id: a
+        for a in db.scalars(select(HotelRoomAssignment).where(HotelRoomAssignment.device_id.is_not(None)))
+    }
+    candidates = []
+    for dev in devices:
+        assign = assignments.get(dev.id)
+        candidates.append(
+            evaluate_tv_evidence(
+                dev,
+                inventory_role=assign.role if assign else None,
+                switch_ip=assign.switch_ip if assign else None,
+                switch_port=assign.switch_port if assign else None,
+            )
+        )
+    return {
+        "total": len(candidates),
+        "confirmed": sum(1 for c in candidates if c["tv_state"] == "Confirmed TV"),
+        "probable": sum(1 for c in candidates if c["tv_state"] == "Probable TV"),
+        "unidentified": sum(1 for c in candidates if c["tv_state"] == "Unidentified Device"),
+        "candidates": candidates,
+    }
 
 
 @classify_router.put("/{device_id}/classification")

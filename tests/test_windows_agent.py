@@ -234,3 +234,35 @@ def test_agent_registration_auth_job_lifecycle_and_cancellation(monkeypatch):
     assert len(hc["checks"]) == 1
     assert hc["checks"][0]["status"] == "online"
     assert hc["checks"][0]["latency_ms"] == 1.8
+
+    # Duplicate result submission is idempotent and ignored once completed
+    dup = client.post(
+        f"/api/agent-runtime/jobs/{mon_uid}/results",
+        headers={"X-Agent-Token": token},
+        json={
+            "status": "completed",
+            "hosts": [{"ip": "192.168.2.10", "status": "offline", "latency_ms": None}],
+            "completed_segments": ["192.168.2.10/32"],
+        },
+    )
+    assert dup.status_code == 200
+    assert len(client.get(f"/api/devices/{new_dev.id}/health").json()["checks"]) == 1
+
+    # Priority: ping_batch is claimed ahead of queued scan_segmented, and duplicate ping_batch is deduplicated
+    scan_q = client.post(
+        "/api/agents/jobs",
+        json={"agent_id": agent_id, "job_type": "scan_segmented", "target_cidr": "192.168.8.0/24"},
+    )
+    assert scan_q.status_code == 201
+    p1 = client.post(
+        "/api/agents/jobs",
+        json={"agent_id": agent_id, "job_type": "ping_batch", "target_cidr": "192.168.1.1/32", "workers": 1},
+    )
+    p2 = client.post(
+        "/api/agents/jobs",
+        json={"agent_id": agent_id, "job_type": "ping_batch", "target_cidr": "192.168.1.1/32", "workers": 1},
+    )
+    assert p1.json()["job"]["job_uid"] == p2.json()["job"]["job_uid"]
+
+    next_claim = client.post("/api/agent-runtime/jobs/claim", headers={"X-Agent-Token": token}).json()
+    assert next_claim["job"]["job_type"] == "ping_batch"

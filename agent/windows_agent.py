@@ -9,7 +9,7 @@ Backend via X-Agent-Token over HTTP(S).
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
 import ipaddress
 import json
@@ -18,6 +18,7 @@ import os
 import platform
 import socket
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -33,6 +34,36 @@ from app.services.icmp import ping_host
 from app.services.interfaces import get_interfaces, verify_route_for_cidr
 from app.services.vendor import get_vendor
 
+def _resolve_hostname_bounded(ip: str, timeout: float = 2.0) -> str | None:
+    """Enforce a hard wall-clock bound on reverse DNS (OS gethostbyaddr ignores socket timeout)."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(get_hostname, ip)
+    try:
+        return future.result(timeout=timeout)
+    except (FutureTimeoutError, Exception):
+        return None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def acquire_single_instance_lock(lock_path: Path | None = None):
+    """Ensure only one Windows Agent process runs per host."""
+    target = lock_path or (Path(tempfile.gettempdir()) / "infrapulse-windows-agent.lock")
+    fh = open(target, "a+")
+    if platform.system() == "Windows":
+        import msvcrt
+
+        try:
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            fh.close()
+            raise RuntimeError(f"Another InfraPulse Windows Agent instance is already running ({target})") from exc
+    fh.seek(0)
+    fh.truncate()
+    fh.write(str(os.getpid()))
+    fh.flush()
+    return fh
 AGENT_VERSION = "1.9.0"
 logger = logging.getLogger("infrapulse.windows_agent")
 
@@ -251,7 +282,7 @@ def execute_scan_job(
             online_ips = [item["ip"] for item in online_items if item["status"] == "online"]
             if online_ips:
                 with ThreadPoolExecutor(max_workers=workers) as dns_exec:
-                    resolved = list(dns_exec.map(get_hostname, online_ips))
+                    resolved = list(dns_exec.map(_resolve_hostname_bounded, online_ips))
                 hostnames = dict(zip(online_ips, resolved))
 
         for item in online_items:
@@ -382,13 +413,21 @@ def main() -> None:
     if not args.token:
         parser.error("Provide --token or set INFRAPULSE_AGENT_TOKEN")
 
-    run_agent_loop(
-        server_url=args.server,
-        token=args.token,
-        poll_interval=args.poll_interval,
-        heartbeat_interval=args.heartbeat_interval,
-        once=args.once,
-    )
+    lock_handle = None
+    if not args.once:
+        lock_handle = acquire_single_instance_lock()
+
+    try:
+        run_agent_loop(
+            server_url=args.server,
+            token=args.token,
+            poll_interval=args.poll_interval,
+            heartbeat_interval=args.heartbeat_interval,
+            once=args.once,
+        )
+    finally:
+        if lock_handle is not None:
+            lock_handle.close()
 
 
 if __name__ == "__main__":

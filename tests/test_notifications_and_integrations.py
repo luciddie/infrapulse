@@ -81,3 +81,7 @@ def test_integrations_notifications_and_report_endpoints(monkeypatch):
     rep = client.get("/api/reports/hotel-summary")
     assert rep.status_code == 200
     assert rep.json()["hotel"] == "Cosmos Stay"
+
+    chains = client.get("/api/topology/chains")
+    assert chains.status_code == 200
+    assert "chains" in chains.json()

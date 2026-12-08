@@ -105,3 +105,34 @@ def test_hotel_csv_import_and_mac_based_room_binding():
     assert phone["switch_port"] == "Gi1/0/5"
     tv = [d for d in room["devices"] if d["role"] == "tv"][0]
     assert tv["status"] == "unlinked"
+
+
+def test_sber_tv_evidence_never_confirms_from_oui_alone():
+    with SessionLocal() as db:
+        oui_only = Device(
+            ip_address="192.168.6.10",
+            mac_address="00:11:22:33:44:77",
+            vendor="Guangzhou Shiyuan Electronic Technology Company Limited",
+            category="Smart TV",
+            status="online",
+        )
+        confirmed = Device(
+            ip_address="192.168.6.11",
+            mac_address="00:11:22:33:44:78",
+            vendor="Guangzhou Shiyuan Electronic Technology Company Limited",
+            hostname="sber-tv-room-305",
+            category="Smart TV",
+            status="online",
+        )
+        db.add_all([oui_only, confirmed])
+        db.commit()
+
+    client = TestClient(app)
+    resp = client.get("/api/hotel/sber-tv-candidates")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["confirmed"] == 1
+    assert data["probable"] == 1
+    by_ip = {c["ip_address"]: c for c in data["candidates"]}
+    assert by_ip["192.168.6.10"]["tv_state"] == "Probable TV"
+    assert by_ip["192.168.6.11"]["tv_state"] == "Confirmed TV"

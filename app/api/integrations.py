@@ -11,6 +11,7 @@ from app.models.device import Device
 from app.models.hotel import HotelRoom, HotelRoomAssignment
 from app.models.incident import Incident
 from app.models.network_agent import NetworkAgent
+from app.models.topology import NeighborObservation
 from app.security import NetworkPolicyError, enforce_network_policy
 import json
 from app.config import settings
@@ -156,3 +157,60 @@ def hotel_summary_report(db: Session = Depends(get_db)):
         "total_agents": total_agents,
         "categories": categories,
     }
+
+
+@router.get("/topology/chains")
+def physical_topology_chains(db: Session = Depends(get_db)):
+    """Build factual MikroTik -> Switch -> Endpoint chains without fabricating links."""
+    observations = list(db.scalars(select(NeighborObservation)))
+    assignments = list(
+        db.scalars(
+            select(HotelRoomAssignment).where(
+                HotelRoomAssignment.device_id.is_not(None),
+                HotelRoomAssignment.switch_ip.is_not(None),
+            )
+        )
+    )
+    devices_by_id = {d.id: d for d in db.scalars(select(Device))}
+    chains: list[dict] = []
+
+    for obs in observations:
+        local_dev = devices_by_id.get(obs.device_id)
+        remote_dev = devices_by_id.get(obs.remote_device_id) if obs.remote_device_id else None
+        chains.append(
+            {
+                "source_node": local_dev.ip_address if local_dev else str(obs.device_id),
+                "source_category": local_dev.category if local_dev else None,
+                "target_node": remote_dev.ip_address if remote_dev else (obs.remote_system_name or obs.remote_chassis_id),
+                "target_category": remote_dev.category if remote_dev else None,
+                "switch_port": obs.local_interface_name,
+                "vlan": None,
+                "source": obs.protocol,
+                "confidence": obs.confidence,
+                "verification_status": "verified" if obs.remote_device_id else "inferred",
+                "first_seen": obs.observed_at.isoformat() if obs.observed_at else None,
+                "last_seen": obs.observed_at.isoformat() if obs.observed_at else None,
+            }
+        )
+
+    for assign in assignments:
+        dev = devices_by_id.get(assign.device_id)
+        if dev is None:
+            continue
+        chains.append(
+            {
+                "source_node": assign.switch_ip,
+                "source_category": "Managed Switch",
+                "target_node": dev.ip_address,
+                "target_category": dev.category,
+                "switch_port": assign.switch_port,
+                "vlan": None,
+                "source": assign.source,
+                "confidence": 0.9 if assign.verified_at else 0.6,
+                "verification_status": "verified" if assign.verified_at else "inferred",
+                "first_seen": assign.created_at.isoformat() if assign.created_at else None,
+                "last_seen": (assign.verified_at or assign.updated_at).isoformat() if (assign.verified_at or assign.updated_at) else None,
+            }
+        )
+
+    return {"total": len(chains), "chains": chains}

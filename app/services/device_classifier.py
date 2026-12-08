@@ -179,3 +179,61 @@ def classify_all_devices(db: Session) -> dict:
         "updated": updated,
         "skipped_manual": skipped_manual,
     }
+
+
+def evaluate_tv_evidence(
+    device: Device,
+    *,
+    inventory_role: str | None = None,
+    switch_ip: str | None = None,
+    switch_port: str | None = None,
+) -> dict:
+    """Evaluate Sber TV identification state without treating MAC OUI alone as proof."""
+    evidence: list[dict[str, str]] = []
+    confirmed_signals = 0
+    probable_signals = 0
+
+    vendor_low = (device.vendor or "").lower()
+    host_low = (device.hostname or "").lower()
+    disp_low = (device.display_name or "").lower()
+
+    if any(k in vendor_low for k in ("shiyuan", "cvte", "sber")):
+        evidence.append({"signal": "mac_oui", "value": device.vendor or "", "weight": "probable"})
+        probable_signals += 1
+
+    if any(k in host_low for k in ("sber", "smarttv", "salut", "tv-")) or any(
+        k in disp_low for k in ("sber", "smarttv", "tv")
+    ):
+        evidence.append({"signal": "hostname", "value": device.hostname or device.display_name or "", "weight": "confirmed"})
+        confirmed_signals += 1
+
+    if inventory_role == "tv" or (device.classification_manual and device.category == "Smart TV"):
+        evidence.append({"signal": "inventory_or_manual", "value": "tv", "weight": "confirmed"})
+        confirmed_signals += 1
+
+    if switch_port:
+        evidence.append(
+            {
+                "signal": "switch_port_binding",
+                "value": f"{switch_ip or 'switch'}:{switch_port}",
+                "weight": "corroborating",
+            }
+        )
+
+    if confirmed_signals >= 1:
+        tv_state = "Confirmed TV"
+    elif probable_signals >= 1 or device.category == "Smart TV":
+        tv_state = "Probable TV"
+    else:
+        tv_state = "Unidentified Device"
+
+    return {
+        "device_id": device.id,
+        "ip_address": device.ip_address,
+        "mac_address": device.mac_address,
+        "vendor": device.vendor,
+        "hostname": device.hostname,
+        "category": device.category,
+        "tv_state": tv_state,
+        "evidence": evidence,
+    }

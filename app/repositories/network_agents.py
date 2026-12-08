@@ -5,7 +5,7 @@ import ipaddress
 import secrets
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.models.network_agent import AgentJob, NetworkAgent
@@ -178,11 +178,23 @@ def create_job(
     completed_segments: list[str] | None = None,
 ) -> AgentJob:
     network = ipaddress.IPv4Network(target_cidr, strict=False)
+    norm_cidr = str(network)
+    if job_type == "ping_batch":
+        existing = db.scalar(
+            select(AgentJob).where(
+                AgentJob.agent_id == agent.id,
+                AgentJob.job_type == "ping_batch",
+                AgentJob.target_cidr == norm_cidr,
+                AgentJob.status.in_(["queued", "running"]),
+            )
+        )
+        if existing is not None:
+            return existing
     total_hosts = max(1, network.num_addresses - 2) if network.prefixlen < 31 else network.num_addresses
     job = AgentJob(
         agent_id=agent.id,
         job_type=job_type,
-        target_cidr=str(network),
+        target_cidr=norm_cidr,
         interface_ip=interface_ip,
         workers=workers,
         resolve_dns=resolve_dns,
@@ -209,23 +221,38 @@ def get_job_by_uid(db: Session, job_uid: str | UUID) -> AgentJob | None:
     return db.scalar(select(AgentJob).where(AgentJob.job_uid == uid))
 
 
-def claim_next_job(db: Session, agent: NetworkAgent) -> AgentJob | None:
+def claim_next_job(db: Session, agent: NetworkAgent, lease_seconds: int = 600) -> AgentJob | None:
+    now = datetime.now(timezone.utc)
+    stale_cutoff = now - timedelta(seconds=lease_seconds)
+    stale_jobs = list(
+        db.scalars(
+            select(AgentJob).where(
+                AgentJob.agent_id == agent.id,
+                AgentJob.status == "running",
+                AgentJob.updated_at < stale_cutoff,
+            )
+        )
+    )
+    for stale in stale_jobs:
+        stale.status = "queued"
+        stale.updated_at = now
+
+    priority_order = case((AgentJob.job_type == "ping_batch", 0), else_=1)
     job = db.scalar(
         select(AgentJob)
         .where(AgentJob.agent_id == agent.id, AgentJob.status == "queued")
-        .order_by(AgentJob.created_at.asc())
+        .order_by(priority_order, AgentJob.created_at.asc())
         .limit(1)
     )
     if job is None:
         return None
     if job.cancel_requested:
         job.status = "cancelled"
-        job.completed_at = datetime.now(timezone.utc)
+        job.completed_at = now
         db.flush()
         return None
-    now = datetime.now(timezone.utc)
     job.status = "running"
-    job.started_at = now
+    job.started_at = job.started_at or now
     job.updated_at = now
     db.flush()
     return job
@@ -273,6 +300,8 @@ def complete_job_with_results(
     completed_segments: list[str] | None,
     error_message: str | None = None,
 ) -> AgentJob:
+    if job.status in {"completed", "cancelled"}:
+        return job
     now = datetime.now(timezone.utc)
     online_count = 0
     seen_ips: set[str] = set()
