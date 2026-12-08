@@ -1,0 +1,181 @@
+"""Multi-signal deterministic device classification for InfraPulse."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.device import Device
+
+VALID_CATEGORIES = (
+    "Router",
+    "Managed Switch",
+    "Access Point",
+    "IP Phone",
+    "IP PBX",
+    "Smart TV",
+    "Server",
+    "Virtual Machine",
+    "IP Camera",
+    "IoT Device",
+    "Printer",
+    "Workstation",
+    "Unknown",
+)
+
+
+@dataclass(frozen=True)
+class ClassificationResult:
+    category: str
+    confidence: float
+    source: str
+    device_model: str | None = None
+
+
+def classify_signals(
+    *,
+    vendor: str | None = None,
+    hostname: str | None = None,
+    dhcp_hostname: str | None = None,
+    lldp_sys_descr: str | None = None,
+    snmp_sys_descr: str | None = None,
+    confirmed_model: str | None = None,
+    inventory_role: str | None = None,
+) -> ClassificationResult:
+    """Classify a device from confirmed protocol, hostname, inventory, and OUI signals.
+
+    Never fabricates a device_model from MAC/OUI alone.
+    """
+    if inventory_role:
+        role_map = {
+            "tv": "Smart TV",
+            "ip_phone": "IP Phone",
+            "access_point": "Access Point",
+            "iot": "IoT Device",
+            "switch": "Managed Switch",
+        }
+        mapped = role_map.get(inventory_role.lower())
+        if mapped:
+            return ClassificationResult(
+                category=mapped,
+                confidence=0.95,
+                source="inventory",
+                device_model=confirmed_model,
+            )
+
+    for proto_source, descr in (("lldp", lldp_sys_descr), ("snmp", snmp_sys_descr)):
+        if descr:
+            low = descr.lower()
+            if any(k in low for k in ("routeros", "ccr", "mikrotik", "router")):
+                return ClassificationResult("Router", 0.96, proto_source, confirmed_model)
+            if any(k in low for k in ("origo", "os3152", "switch", "unipoe")):
+                return ClassificationResult("Managed Switch", 0.95, proto_source, confirmed_model)
+            if any(k in low for k in ("ap1300", "access point", "cudy")):
+                return ClassificationResult("Access Point", 0.94, proto_source, confirmed_model)
+            if any(k in low for k in ("fanvil", "sip phone", "ip phone")):
+                return ClassificationResult("IP Phone", 0.94, proto_source, confirmed_model)
+            if any(k in low for k in ("yeastar", "pbx")):
+                return ClassificationResult("IP PBX", 0.95, proto_source, confirmed_model)
+            if any(k in low for k in ("proxmox", "pve", "hypervisor")):
+                return ClassificationResult("Server", 0.93, proto_source, confirmed_model)
+
+    for name_source, host in (("dhcp_hostname", dhcp_hostname), ("dns_hostname", hostname)):
+        if host:
+            low = host.lower()
+            if any(k in low for k in ("mikrotik", "ccr", "router", "gw-")):
+                return ClassificationResult("Router", 0.90, name_source, confirmed_model)
+            if any(k in low for k in ("origo", "os3152", "sw-", "switch")):
+                return ClassificationResult("Managed Switch", 0.89, name_source, confirmed_model)
+            if any(k in low for k in ("cudy", "ap-", "ap1300", "wifi")):
+                return ClassificationResult("Access Point", 0.88, name_source, confirmed_model)
+            if any(k in low for k in ("fanvil", "phone", "sip-")):
+                return ClassificationResult("IP Phone", 0.89, name_source, confirmed_model)
+            if any(k in low for k in ("yeastar", "pbx")):
+                return ClassificationResult("IP PBX", 0.90, name_source, confirmed_model)
+            if any(k in low for k in ("sber", "smarttv", "tv-")):
+                return ClassificationResult("Smart TV", 0.86, name_source, confirmed_model)
+            if any(k in low for k in ("spruthub", "sprut", "zigbee", "iot")):
+                return ClassificationResult("IoT Device", 0.86, name_source, confirmed_model)
+            if any(k in low for k in ("proxmox", "pve", "srv-", "server")):
+                return ClassificationResult("Server", 0.85, name_source, confirmed_model)
+            if any(k in low for k in ("vm-", "qemu", "kvm")):
+                return ClassificationResult("Virtual Machine", 0.82, name_source, confirmed_model)
+            if any(k in low for k in ("cam", "nvr", "hikvision", "dahua")):
+                return ClassificationResult("IP Camera", 0.84, name_source, confirmed_model)
+            if any(k in low for k in ("printer", "hp-", "epson", "canon", "kyocera")):
+                return ClassificationResult("Printer", 0.84, name_source, confirmed_model)
+
+    if vendor:
+        v = vendor.lower()
+        if "fanvil" in v:
+            return ClassificationResult("IP Phone", 0.88, "mac_oui", None)
+        if "cudy" in v:
+            return ClassificationResult("Access Point", 0.82, "mac_oui", None)
+        if "unipoe" in v or "d-link" in v or "origo" in v:
+            return ClassificationResult("Managed Switch", 0.85, "mac_oui", None)
+        if "routerboard" in v or "mikrotik" in v:
+            return ClassificationResult("Router", 0.85, "mac_oui", None)
+        if "yeastar" in v:
+            return ClassificationResult("IP PBX", 0.90, "mac_oui", None)
+        if "proxmox" in v:
+            return ClassificationResult("Server", 0.85, "mac_oui", None)
+        if "shiyuan" in v or "cvte" in v or "sber" in v:
+            return ClassificationResult("Smart TV", 0.70, "mac_oui", None)
+        if "ip3 century" in v:
+            return ClassificationResult("IoT Device", 0.65, "mac_oui", None)
+        if "hikvision" in v or "dahua" in v or "axis" in v:
+            return ClassificationResult("IP Camera", 0.80, "mac_oui", None)
+        if "epson" in v or "kyocera" in v or "brother" in v:
+            return ClassificationResult("Printer", 0.78, "mac_oui", None)
+
+    return ClassificationResult("Unknown", 0.0, "unknown", None)
+
+
+def apply_classification(
+    device: Device,
+    result: ClassificationResult,
+    *,
+    force_manual: bool = False,
+) -> bool:
+    """Apply classification unless the operator manually set category."""
+    if device.classification_manual and not force_manual:
+        return False
+
+    changed = False
+    if result.category != "Unknown" or not device.category:
+        if device.category != result.category:
+            device.category = result.category
+            changed = True
+    if device.classification_confidence != result.confidence:
+        device.classification_confidence = result.confidence
+        changed = True
+    if device.classification_source != result.source:
+        device.classification_source = result.source
+        changed = True
+    if result.device_model and not device.device_model:
+        device.device_model = result.device_model
+        changed = True
+    return changed
+
+
+def classify_all_devices(db: Session) -> dict:
+    devices = list(db.scalars(select(Device)))
+    updated = 0
+    skipped_manual = 0
+    for dev in devices:
+        if dev.classification_manual:
+            skipped_manual += 1
+            continue
+        res = classify_signals(
+            vendor=dev.vendor,
+            hostname=dev.hostname,
+        )
+        if apply_classification(dev, res):
+            updated += 1
+    db.flush()
+    return {
+        "total": len(devices),
+        "updated": updated,
+        "skipped_manual": skipped_manual,
+    }

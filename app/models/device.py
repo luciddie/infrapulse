@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import String, DateTime, Text, Uuid, func
+from sqlalchemy import Boolean, Float, String, DateTime, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -51,6 +51,13 @@ class Device(Base):
     zone: Mapped[str | None] = mapped_column(String(120))
     asset_tag: Mapped[str | None] = mapped_column(String(120))
     notes: Mapped[str | None] = mapped_column(Text)
+
+    device_model: Mapped[str | None] = mapped_column(String(120))
+    classification_confidence: Mapped[float | None] = mapped_column(Float)
+    classification_source: Mapped[str | None] = mapped_column(String(40))
+    classification_manual: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     status: Mapped[str] = mapped_column(
         String(20),
