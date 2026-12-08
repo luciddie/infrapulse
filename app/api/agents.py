@@ -1,0 +1,319 @@
+from ipaddress import IPv4Address, IPv4Network
+import logging
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.network_agent import NetworkAgent
+from app.repositories import network_agents as repo
+from app.security import NetworkPolicyError, enforce_network_policy
+
+logger = logging.getLogger("infrapulse.agents")
+
+router = APIRouter(prefix="/api/agents", tags=["Network Agents"])
+runtime_router = APIRouter(prefix="/api/agent-runtime", tags=["Agent Runtime"])
+
+
+class AgentCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    allowed_cidrs: str = Field(default="192.168.0.0/20", max_length=512)
+    platform: Literal["windows"] = "windows"
+
+    @field_validator("allowed_cidrs")
+    @classmethod
+    def validate_cidrs(cls, value: str) -> str:
+        items = [item.strip() for item in value.split(",") if item.strip()]
+        if not items:
+            raise ValueError("At least one allowed CIDR is required")
+        normalized = [str(IPv4Network(item, strict=True)) for item in items]
+        return ",".join(normalized)
+
+
+class AgentJobCreateRequest(BaseModel):
+    agent_id: int
+    job_type: Literal["scan_cidr", "scan_segmented", "arp_refresh", "ping_batch"] = "scan_segmented"
+    target_cidr: str = Field(default="192.168.0.0/20", max_length=64)
+    interface_ip: str | None = None
+    workers: int = Field(default=4, ge=1, le=16)
+    resolve_dns: bool = True
+    segment_prefix: int | None = Field(default=24, ge=20, le=30)
+    completed_segments: list[str] = Field(default_factory=list, max_length=256)
+
+    @field_validator("target_cidr")
+    @classmethod
+    def validate_target_cidr(cls, value: str) -> str:
+        net = IPv4Network(value.strip(), strict=False)
+        if net.num_addresses > 4096:
+            raise ValueError("Maximum supported target network size is /20")
+        return str(net)
+
+    @field_validator("interface_ip")
+    @classmethod
+    def validate_interface_ip(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return str(IPv4Address(value.strip()))
+
+
+class HeartbeatRequest(BaseModel):
+    hostname: str | None = Field(default=None, max_length=255)
+    platform: Literal["windows", "linux"] = "windows"
+    agent_version: str | None = Field(default=None, max_length=32)
+    interfaces: list[dict] = Field(default_factory=list, max_length=64)
+    active_interface: dict | None = None
+    capabilities: dict = Field(default_factory=dict)
+
+
+class ProgressRequest(BaseModel):
+    progress_done: int = Field(ge=0)
+    progress_total: int = Field(ge=1)
+    current_segment: str | None = Field(default=None, max_length=64)
+    completed_segments: list[str] = Field(default_factory=list, max_length=256)
+
+
+class DiscoveredHostPayload(BaseModel):
+    ip: str
+    status: Literal["online", "offline"] = "online"
+    mac: str | None = Field(default=None, max_length=32)
+    hostname: str | None = Field(default=None, max_length=255)
+    vendor: str | None = Field(default=None, max_length=255)
+    latency_ms: float | None = None
+
+    @field_validator("ip")
+    @classmethod
+    def validate_ip(cls, value: str) -> str:
+        return str(IPv4Address(value.strip()))
+
+
+class JobResultsRequest(BaseModel):
+    status: Literal["completed", "cancelled", "failed"] = "completed"
+    hosts: list[DiscoveredHostPayload] = Field(default_factory=list, max_length=4096)
+    completed_segments: list[str] = Field(default_factory=list, max_length=256)
+    error_message: str | None = Field(default=None, max_length=2000)
+
+
+def require_agent_token(
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+    db: Session = Depends(get_db),
+) -> NetworkAgent:
+    agent = repo.authenticate_agent(db, x_agent_token)
+    if agent is None:
+        logger.warning("event=agent_auth_denied")
+        raise HTTPException(status_code=401, detail="Invalid or missing agent token")
+    if agent.status == "disabled":
+        logger.warning("event=agent_disabled_rejected agent_id=%s", agent.id)
+        raise HTTPException(status_code=403, detail="Agent is disabled")
+    return agent
+
+
+@router.get("")
+def list_agents_endpoint(db: Session = Depends(get_db)):
+    agents = repo.list_agents(db)
+    return {"agents": [repo.serialize_agent(a) for a in agents]}
+
+
+@router.post("", status_code=201)
+def create_agent_endpoint(payload: AgentCreateRequest, db: Session = Depends(get_db)):
+    try:
+        for cidr in payload.allowed_cidrs.split(","):
+            enforce_network_policy(cidr.strip())
+        agent, token = repo.create_agent(
+            db,
+            name=payload.name,
+            allowed_cidrs=payload.allowed_cidrs,
+            platform=payload.platform,
+        )
+        db.commit()
+    except NetworkPolicyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Agent name already exists") from exc
+
+    logger.info("event=agent_registered agent_id=%s name=%s", agent.id, agent.name)
+    return {"agent": repo.serialize_agent(agent), "token": token}
+
+
+@router.post("/{agent_id}/rotate-token")
+def rotate_token_endpoint(agent_id: int, db: Session = Depends(get_db)):
+    agent = repo.get_agent(db, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    token = repo.rotate_agent_token(db, agent)
+    db.commit()
+    logger.info("event=agent_token_rotated agent_id=%s", agent.id)
+    return {"agent": repo.serialize_agent(agent), "token": token}
+
+
+@router.post("/{agent_id}/disable")
+def disable_agent_endpoint(agent_id: int, db: Session = Depends(get_db)):
+    agent = repo.get_agent(db, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    agent.status = "disabled"
+    db.commit()
+    logger.info("event=agent_disabled agent_id=%s", agent.id)
+    return {"agent": repo.serialize_agent(agent)}
+
+
+@router.post("/{agent_id}/enable")
+def enable_agent_endpoint(agent_id: int, db: Session = Depends(get_db)):
+    agent = repo.get_agent(db, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    agent.status = "offline"
+    db.commit()
+    logger.info("event=agent_enabled agent_id=%s", agent.id)
+    return {"agent": repo.serialize_agent(agent)}
+
+
+@router.get("/jobs")
+def list_jobs_endpoint(limit: int = 50, db: Session = Depends(get_db)):
+    bounded = max(1, min(limit, 200))
+    jobs = repo.list_jobs(db, limit=bounded)
+    return {"jobs": [repo.serialize_job(j) for j in jobs]}
+
+
+@router.post("/jobs", status_code=201)
+def create_job_endpoint(payload: AgentJobCreateRequest, db: Session = Depends(get_db)):
+    agent = repo.get_agent(db, payload.agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if agent.status == "disabled":
+        raise HTTPException(status_code=409, detail="Agent is disabled")
+
+    try:
+        enforce_network_policy(payload.target_cidr)
+    except NetworkPolicyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    if not repo.is_cidr_allowed_for_agent(agent, payload.target_cidr):
+        raise HTTPException(
+            status_code=403,
+            detail="Target CIDR is outside this agent's allowed CIDRs",
+        )
+
+    job = repo.create_job(
+        db,
+        agent=agent,
+        job_type=payload.job_type,
+        target_cidr=payload.target_cidr,
+        interface_ip=payload.interface_ip,
+        workers=payload.workers,
+        resolve_dns=payload.resolve_dns,
+        segment_prefix=payload.segment_prefix,
+        completed_segments=payload.completed_segments,
+    )
+    db.commit()
+    logger.info("event=agent_job_created job_uid=%s agent_id=%s cidr=%s", job.job_uid, agent.id, job.target_cidr)
+    return {"job": repo.serialize_job(job)}
+
+
+@router.post("/jobs/{job_uid}/cancel")
+def cancel_job_endpoint(job_uid: str, db: Session = Depends(get_db)):
+    try:
+        job = repo.get_job_by_uid(db, job_uid)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid job UID") from exc
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status in {"completed", "cancelled", "failed"}:
+        return {"job": repo.serialize_job(job)}
+    repo.cancel_job(db, job)
+    db.commit()
+    logger.info("event=agent_job_cancel_requested job_uid=%s", job.job_uid)
+    return {"job": repo.serialize_job(job)}
+
+
+@runtime_router.post("/heartbeat")
+def agent_heartbeat(
+    payload: HeartbeatRequest,
+    agent: NetworkAgent = Depends(require_agent_token),
+    db: Session = Depends(get_db),
+):
+    repo.update_heartbeat(
+        db,
+        agent,
+        hostname=payload.hostname,
+        platform=payload.platform,
+        agent_version=payload.agent_version,
+        interfaces=payload.interfaces,
+        active_interface=payload.active_interface,
+        capabilities=payload.capabilities,
+    )
+    db.commit()
+    return {"status": "ok", "agent": repo.serialize_agent(agent)}
+
+
+@runtime_router.post("/jobs/claim")
+def agent_claim_job(
+    agent: NetworkAgent = Depends(require_agent_token),
+    db: Session = Depends(get_db),
+):
+    job = repo.claim_next_job(db, agent)
+    db.commit()
+    if job is None:
+        return {"job": None}
+    return {"job": repo.serialize_job(job)}
+
+
+@runtime_router.post("/jobs/{job_uid}/progress")
+def agent_job_progress(
+    job_uid: str,
+    payload: ProgressRequest,
+    agent: NetworkAgent = Depends(require_agent_token),
+    db: Session = Depends(get_db),
+):
+    try:
+        job = repo.get_job_by_uid(db, job_uid)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid job UID") from exc
+    if job is None or job.agent_id != agent.id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    repo.update_job_progress(
+        db,
+        job,
+        progress_done=payload.progress_done,
+        progress_total=payload.progress_total,
+        current_segment=payload.current_segment,
+        completed_segments=payload.completed_segments,
+    )
+    db.commit()
+    return {"cancel_requested": job.cancel_requested, "job": repo.serialize_job(job)}
+
+
+@runtime_router.post("/jobs/{job_uid}/results")
+def agent_job_results(
+    job_uid: str,
+    payload: JobResultsRequest,
+    agent: NetworkAgent = Depends(require_agent_token),
+    db: Session = Depends(get_db),
+):
+    try:
+        job = repo.get_job_by_uid(db, job_uid)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid job UID") from exc
+    if job is None or job.agent_id != agent.id:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    repo.complete_job_with_results(
+        db,
+        job,
+        status=payload.status,
+        hosts=[h.model_dump() for h in payload.hosts],
+        completed_segments=payload.completed_segments,
+        error_message=payload.error_message,
+    )
+    db.commit()
+    logger.info(
+        "event=agent_job_finished job_uid=%s status=%s hosts=%s",
+        job.job_uid,
+        job.status,
+        len(payload.hosts),
+    )
+    return {"status": "ok", "job": repo.serialize_job(job)}

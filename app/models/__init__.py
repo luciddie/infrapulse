@@ -30,3 +30,4 @@ from app.models.maintenance import MaintenanceWindow, MaintenanceTarget, Mainten
 
 from app.models.retention import RetentionRun
 from app.models.diagnostic_run import DiagnosticRun
+from app.models.network_agent import NetworkAgent, AgentJob

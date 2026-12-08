@@ -20,6 +20,7 @@ from app.api.storage import router as storage_router
 from app.api.diagnostics import router as diagnostics_router
 from app.api.operations import router as operations_router
 from app.api.services import router as services_router
+from app.api.agents import router as agents_router, runtime_router as agent_runtime_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
 from app.api.metrics import router as metrics_router
@@ -97,6 +98,8 @@ app.include_router(storage_router, dependencies=[Depends(require_api_key)])
 app.include_router(diagnostics_router, dependencies=[Depends(require_api_key)])
 app.include_router(operations_router, dependencies=[Depends(require_api_key)])
 app.include_router(services_router, dependencies=[Depends(require_api_key)])
+app.include_router(agents_router, dependencies=[Depends(require_api_key)])
+app.include_router(agent_runtime_router)
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
 app.include_router(metrics_router)
 
