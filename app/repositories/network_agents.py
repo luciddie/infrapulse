@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.network_agent import AgentJob, NetworkAgent
-from app.repositories.devices import upsert_device
+from app.repositories.devices import get_device_by_ip, upsert_device
+from app.repositories.health_checks import create_health_check
 
 HEARTBEAT_STALE_SECONDS = 90
 
@@ -281,7 +282,23 @@ def complete_job_with_results(
         if not ip or ip in seen_ips:
             continue
         seen_ips.add(ip)
-        if host.get("status") == "online":
+        if job.job_type == "ping_batch":
+            dev = get_device_by_ip(db, ip)
+            if dev is not None:
+                status_val = "online" if host.get("status") == "online" else "no_response"
+                create_health_check(
+                    db,
+                    dev.id,
+                    {
+                        "status": status_val,
+                        "latency_ms": host.get("latency_ms"),
+                    },
+                )
+                dev.status = status_val
+                if status_val == "online":
+                    dev.last_seen = now
+                    online_count += 1
+        elif host.get("status") == "online":
             # Upsert online devices; never blindly mark non-responding hosts offline
             upsert_device(
                 db,

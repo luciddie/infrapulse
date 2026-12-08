@@ -186,6 +186,33 @@ def execute_scan_job(
     discovered_hosts: list[dict] = []
     cancelled = False
 
+    if job.get("job_type") == "ping_batch":
+        all_hosts = [ip for _, h_list in segments for ip in h_list]
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            ping_results = list(
+                executor.map(
+                    lambda ip: ping_host(ip, source_ip=selected["ip"]),
+                    all_hosts,
+                )
+            )
+        batch_hosts = [
+            {
+                "ip": item["ip"],
+                "status": "online" if item["status"] == "online" else "offline",
+                "latency_ms": item.get("latency_ms"),
+            }
+            for item in ping_results
+        ]
+        client.post_json(
+            f"/api/agent-runtime/jobs/{job_uid}/results",
+            {
+                "status": "completed",
+                "hosts": batch_hosts,
+                "completed_segments": [target_cidr],
+            },
+        )
+        return
+
     for seg_cidr, hosts in segments:
         batch_size = 32
         ping_results: list[dict] = []
@@ -215,23 +242,33 @@ def execute_scan_job(
                 break
 
         arp_table = get_arp_table(selected["ip"], interface_name=selected.get("name"))
-        for item in ping_results:
+        online_items = [
+            item for item in ping_results
+            if item["status"] == "online" or arp_table.get(item["ip"]) is not None
+        ]
+        hostnames: dict[str, str | None] = {}
+        if resolve_dns and online_items:
+            online_ips = [item["ip"] for item in online_items if item["status"] == "online"]
+            if online_ips:
+                with ThreadPoolExecutor(max_workers=workers) as dns_exec:
+                    resolved = list(dns_exec.map(get_hostname, online_ips))
+                hostnames = dict(zip(online_ips, resolved))
+
+        for item in online_items:
             ip = item["ip"]
             mac = arp_table.get(ip)
             if ip == selected.get("ip"):
                 mac = selected.get("mac")
-            if item["status"] == "online" or mac is not None:
-                hostname = get_hostname(ip) if (resolve_dns and item["status"] == "online") else None
-                discovered_hosts.append(
-                    {
-                        "ip": ip,
-                        "status": "online" if item["status"] == "online" else "online",
-                        "mac": mac,
-                        "hostname": hostname,
-                        "vendor": get_vendor(mac),
-                        "latency_ms": item.get("latency_ms"),
-                    }
-                )
+            discovered_hosts.append(
+                {
+                    "ip": ip,
+                    "status": "online",
+                    "mac": mac,
+                    "hostname": hostnames.get(ip),
+                    "vendor": get_vendor(mac),
+                    "latency_ms": item.get("latency_ms"),
+                }
+            )
 
         if cancelled:
             break
@@ -321,6 +358,7 @@ def run_agent_loop(
 
 
 def main() -> None:
+    socket.setdefaulttimeout(2.0)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",

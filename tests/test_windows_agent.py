@@ -206,3 +206,31 @@ def test_agent_registration_auth_job_lifecycle_and_cancellation(monkeypatch):
         assert new_dev.mac_address == "0c:38:3e:11:22:33"
         existing_dev = db.query(Device).filter(Device.ip_address == "192.168.2.50").one()
         assert existing_dev.status == "online"
+
+    # Limited monitoring via ping_batch records HealthCheck and updates status
+    mon_job = client.post(
+        "/api/agents/jobs",
+        json={
+            "agent_id": agent_id,
+            "job_type": "ping_batch",
+            "target_cidr": "192.168.2.10/32",
+            "workers": 1,
+        },
+    )
+    assert mon_job.status_code == 201
+    mon_uid = mon_job.json()["job"]["job_uid"]
+    assert client.post("/api/agent-runtime/jobs/claim", headers={"X-Agent-Token": token}).status_code == 200
+    mon_res = client.post(
+        f"/api/agent-runtime/jobs/{mon_uid}/results",
+        headers={"X-Agent-Token": token},
+        json={
+            "status": "completed",
+            "hosts": [{"ip": "192.168.2.10", "status": "online", "latency_ms": 1.8}],
+            "completed_segments": ["192.168.2.10/32"],
+        },
+    )
+    assert mon_res.status_code == 200
+    hc = client.get(f"/api/devices/{new_dev.id}/health").json()
+    assert len(hc["checks"]) == 1
+    assert hc["checks"][0]["status"] == "online"
+    assert hc["checks"][0]["latency_ms"] == 1.8
