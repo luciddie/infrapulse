@@ -1,0 +1,506 @@
+import React, { useEffect, useState } from 'react';
+import { Bell, Building2, Check, FileText, Network, Phone, RefreshCw, Router, Server, Tv, Upload, Wifi } from 'lucide-react';
+
+type RoomDevice = {
+  id: number;
+  role: string;
+  mac_address: string | null;
+  device_id: number | null;
+  ip_address: string | null;
+  hostname: string | null;
+  vendor: string | null;
+  status: string;
+  last_seen: string | null;
+  switch_ip: string | null;
+  switch_port: string | null;
+  source: string;
+  notes: string | null;
+};
+
+type HotelRoom = {
+  id: number;
+  hotel_name: string;
+  building: string;
+  section: string | null;
+  floor: string;
+  room_number: string;
+  zone: string | null;
+  notes: string | null;
+  devices: RoomDevice[];
+};
+
+export function HotelRoomsPage({
+  apiKey,
+  revision,
+}: {
+  apiKey: string;
+  revision: number;
+}) {
+  const [rooms, setRooms] = useState<HotelRoom[]>([]);
+  const [total, setTotal] = useState(0);
+  const [search, setSearch] = useState('');
+  const [floor, setFloor] = useState('');
+  const [csvText, setCsvText] = useState('');
+  const [busy, setBusy] = useState(true);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [localRev, setLocalRev] = useState(0);
+
+  useEffect(() => {
+    const c = new AbortController();
+    const params = new URLSearchParams({ limit: '100' });
+    if (search.trim()) params.set('q', search.trim());
+    if (floor.trim()) params.set('floor', floor.trim());
+    fetch('/api/hotel/rooms?' + params, {
+      headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      signal: c.signal,
+      cache: 'no-store',
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error(`Failed to load rooms (${r.status})`);
+        return r.json();
+      })
+      .then((d: { total: number; rooms: HotelRoom[] }) => {
+        if (!c.signal.aborted) {
+          setRooms(d.rooms);
+          setTotal(d.total);
+          setErr('');
+        }
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setErr(e instanceof Error ? e.message : 'Failed to load rooms');
+      })
+      .finally(() => {
+        if (!c.signal.aborted) setBusy(false);
+      });
+    return () => c.abort();
+  }, [apiKey, revision, localRev, search, floor]);
+
+  async function importCsv(e: React.FormEvent) {
+    e.preventDefault();
+    if (!csvText.trim()) return;
+    setErr('');
+    setMsg('');
+    try {
+      const resp = await fetch('/api/hotel/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+        },
+        body: JSON.stringify({ csv_content: csvText }),
+      });
+      if (!resp.ok) throw new Error(`Import failed (${resp.status})`);
+      const d = await resp.json();
+      setMsg(
+        `Imported ${d.rows_processed} rows across ${d.rooms_count} rooms (MAC bindings resolved: ${d.mac_bindings_resolved}).`
+      );
+      setCsvText('');
+      setLocalRev((n) => n + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Import failed');
+    }
+  }
+
+  async function bindMacs() {
+    setErr('');
+    setMsg('');
+    try {
+      const resp = await fetch('/api/hotel/bind-macs', {
+        method: 'POST',
+        headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      });
+      if (!resp.ok) throw new Error(`Bind failed (${resp.status})`);
+      const d = await resp.json();
+      setMsg(`Resolved ${d.mac_bindings_resolved} pending MAC-to-room bindings.`);
+      setLocalRev((n) => n + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Bind failed');
+    }
+  }
+
+  return (
+    <section>
+      <div className="hero">
+        <span className="eyebrow">COSMOS STAY / HOTEL ROOM MAPPING</span>
+        <h1>Hotel Rooms</h1>
+        <p>
+          Hierarchy: Hotel / Building / Section / Floor / Room / Zone / Device. Bindings use
+          confirmed MAC addresses and switch ports.
+        </p>
+      </div>
+      {err && <p role="alert" className="notice">{err}</p>}
+      {msg && <p role="status" className="panel">{msg}</p>}
+
+      <div className="panel inventory-tools">
+        <label>
+          Room search
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="e.g. 305"
+          />
+        </label>
+        <label>
+          Floor
+          <input value={floor} onChange={(e) => setFloor(e.target.value)} placeholder="e.g. 3" />
+        </label>
+        <button type="button" onClick={() => void bindMacs()}>
+          <Check size={15} /> Bind MACs to rooms
+        </button>
+        <button type="button" onClick={() => setLocalRev((n) => n + 1)}>
+          <RefreshCw size={15} /> Refresh
+        </button>
+      </div>
+
+      <form className="panel settings" onSubmit={importCsv}>
+        <h2>
+          <Upload size={18} /> Import Room Equipment Registry (CSV)
+        </h2>
+        <p>
+          Columns: <code>hotel,building,section,floor,room_number,zone,role,mac_address,switch_ip,switch_port,notes</code>
+        </p>
+        <textarea
+          rows={4}
+          value={csvText}
+          onChange={(e) => setCsvText(e.target.value)}
+          placeholder="Cosmos Stay,Main,A,3,305,Guest Room,tv,AA:BB:CC:DD:EE:02,192.168.4.90,Gi1/0/6,Sber TV"
+        />
+        <button type="submit" disabled={!csvText.trim()}>
+          Import CSV Registry
+        </button>
+      </form>
+
+      <section className="panel workspace-table">
+        <h2>Mapped Rooms ({total})</h2>
+        {busy && rooms.length === 0 ? (
+          <p role="status">Loading rooms...</p>
+        ) : rooms.length === 0 ? (
+          <p className="empty">No rooms mapped yet. Import a CSV registry above.</p>
+        ) : (
+          <div className="device-grid">
+            {rooms.map((r) => (
+              <article className="panel device" key={r.id}>
+                <Building2 size={22} />
+                <strong>
+                  Room {r.room_number} ({r.building})
+                </strong>
+                <span>
+                  Floor {r.floor} {r.section ? `/ Sec ${r.section}` : ''} {r.zone ? `/ ${r.zone}` : ''}
+                </span>
+                {r.devices.length === 0 ? (
+                  <small>No assigned equipment</small>
+                ) : (
+                  r.devices.map((d) => (
+                    <small key={d.id}>
+                      [{d.role}] {d.ip_address ?? d.mac_address ?? 'unlinked'} ({d.status})
+                      {d.switch_port ? ` @ ${d.switch_ip ?? 'sw'}:${d.switch_port}` : ''}
+                    </small>
+                  ))
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+export function CategoryFleetPage({
+  title,
+  category,
+  apiKey,
+  revision,
+  onChanged,
+}: {
+  title: string;
+  category: string;
+  apiKey: string;
+  revision: number;
+  onChanged: () => void;
+}) {
+  const [devices, setDevices] = useState<Array<Record<string, unknown>>>([]);
+  const [busy, setBusy] = useState(true);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    const c = new AbortController();
+    fetch('/api/devices?limit=500&category=' + encodeURIComponent(category), {
+      headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      signal: c.signal,
+      cache: 'no-store',
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error(`Failed to load ${title} (${r.status})`);
+        return r.json();
+      })
+      .then((d: { devices: Array<Record<string, unknown>> }) => {
+        if (!c.signal.aborted) {
+          setDevices(d.devices);
+          setErr('');
+        }
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setErr(e instanceof Error ? e.message : 'Load failed');
+      })
+      .finally(() => {
+        if (!c.signal.aborted) setBusy(false);
+      });
+    return () => c.abort();
+  }, [category, title, apiKey, revision]);
+
+  async function runClassify() {
+    setErr('');
+    setMsg('');
+    try {
+      const resp = await fetch('/api/devices/classify', {
+        method: 'POST',
+        headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      });
+      if (!resp.ok) throw new Error(`Classification failed (${resp.status})`);
+      const d = await resp.json();
+      setMsg(`Classified inventory: ${d.updated} updated, ${d.skipped_manual} manual preserved.`);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Classification failed');
+    }
+  }
+
+  const Icon =
+    category === 'Managed Switch'
+      ? Network
+      : category === 'Access Point'
+        ? Wifi
+        : category === 'IP Phone'
+          ? Phone
+          : category === 'Smart TV'
+            ? Tv
+            : Server;
+
+  return (
+    <section>
+      <div className="hero">
+        <span className="eyebrow">COSMOS STAY / FLEET INVENTORY</span>
+        <h1>{title}</h1>
+        <p>Filtered live view for category: {category}</p>
+      </div>
+      {err && <p role="alert" className="notice">{err}</p>}
+      {msg && <p role="status" className="panel">{msg}</p>}
+      <div className="panel inventory-tools">
+        <button type="button" onClick={() => void runClassify()}>
+          <Icon size={15} /> Run Device Intelligence Classifier
+        </button>
+      </div>
+      <section className="panel workspace-table">
+        <h2>
+          {title} ({devices.length})
+        </h2>
+        {busy && devices.length === 0 ? (
+          <p role="status">Loading {title}...</p>
+        ) : devices.length === 0 ? (
+          <p className="empty">No {title.toLowerCase()} matched yet. Run Device Intelligence Classifier to classify discovered OUI/hostnames.</p>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>IP</th>
+                  <th>Hostname / Name</th>
+                  <th>MAC</th>
+                  <th>Vendor</th>
+                  <th>Status</th>
+                  <th>Location</th>
+                </tr>
+              </thead>
+              <tbody>
+                {devices.map((d) => (
+                  <tr key={String(d.id)}>
+                    <td>{String(d.ip_address ?? '-')}</td>
+                    <td>{String(d.display_name || d.hostname || '-')}</td>
+                    <td>{String(d.mac_address ?? '-')}</td>
+                    <td>{String(d.vendor ?? '-')}</td>
+                    <td>{String(d.status ?? '-')}</td>
+                    <td>{String(d.location ?? '-')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revision: number }) {
+  const [statusData, setStatusData] = useState<Record<string, unknown> | null>(null);
+  const [channels, setChannels] = useState<Array<Record<string, unknown>>>([]);
+  const [history, setHistory] = useState<Array<Record<string, unknown>>>([]);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [localRev, setLocalRev] = useState(0);
+
+  useEffect(() => {
+    const c = new AbortController();
+    const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
+    Promise.all([
+      fetch('/api/integrations/status', { headers, signal: c.signal }).then((r) => r.json()),
+      fetch('/api/notifications/channels', { headers, signal: c.signal }).then((r) => r.json()),
+      fetch('/api/notifications/history?limit=20', { headers, signal: c.signal }).then((r) => r.json()),
+    ])
+      .then(([st, ch, hi]) => {
+        if (!c.signal.aborted) {
+          setStatusData(st);
+          setChannels(ch.channels ?? []);
+          setHistory(hi.notifications ?? []);
+        }
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setErr(e instanceof Error ? e.message : 'Failed to load integrations');
+      });
+    return () => c.abort();
+  }, [apiKey, revision, localRev]);
+
+  async function sendTestNotification() {
+    setMsg('');
+    setErr('');
+    try {
+      const resp = await fetch('/api/notifications/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+        },
+        body: JSON.stringify({
+          channel: 'internal',
+          event_type: 'device_offline',
+          title: 'Cosmos Stay NOC Dry-Run',
+          message: 'Test notification verified',
+          dry_run: true,
+        }),
+      });
+      if (!resp.ok) throw new Error(`Test failed (${resp.status})`);
+      const d = await resp.json();
+      setMsg(`Test notification status: ${d.notification?.status}`);
+      setLocalRev((n) => n + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Test failed');
+    }
+  }
+
+  return (
+    <section>
+      <div className="hero">
+        <span className="eyebrow">COSMOS STAY / INTEGRATIONS & NOTIFICATIONS</span>
+        <h1>Integrations</h1>
+        <p>Read-only MikroTik RouterOS, ORIGO switch probing, and Notifications Center.</p>
+      </div>
+      {err && <p role="alert" className="notice">{err}</p>}
+      {msg && <p role="status" className="panel">{msg}</p>}
+
+      <div className="overview-grid">
+        <section className="panel settings">
+          <h2>
+            <Router size={18} /> MikroTik & ORIGO Read-Only Status
+          </h2>
+          <pre style={{ overflowX: 'auto' }}>{JSON.stringify(statusData ?? {}, null, 2)}</pre>
+        </section>
+
+        <section className="panel settings">
+          <h2>
+            <Bell size={18} /> Notifications Center
+          </h2>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Channel</th>
+                  <th>Enabled</th>
+                  <th>Configured</th>
+                </tr>
+              </thead>
+              <tbody>
+                {channels.map((ch) => (
+                  <tr key={String(ch.channel)}>
+                    <td>{String(ch.channel)}</td>
+                    <td>{ch.enabled ? 'Yes' : 'No'}</td>
+                    <td>{ch.configured ? 'Yes' : 'No'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button type="button" onClick={() => void sendTestNotification()}>
+            Send Dry-Run Test Notification
+          </button>
+          <h3>Recent Notification Log ({history.length})</h3>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Event</th>
+                  <th>Channel</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map((h, i) => (
+                  <tr key={i}>
+                    <td>{String(h.timestamp ?? '-')}</td>
+                    <td>{String(h.event_type ?? '-')}</td>
+                    <td>{String(h.channel ?? '-')}</td>
+                    <td>{String(h.status ?? '-')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+  );
+}
+
+export function ReportsPage({ apiKey, revision }: { apiKey: string; revision: number }) {
+  const [report, setReport] = useState<Record<string, unknown> | null>(null);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    const c = new AbortController();
+    fetch('/api/reports/hotel-summary', {
+      headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      signal: c.signal,
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error(`Report failed (${r.status})`);
+        return r.json();
+      })
+      .then((d) => {
+        if (!c.signal.aborted) setReport(d);
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setErr(e instanceof Error ? e.message : 'Report failed');
+      });
+    return () => c.abort();
+  }, [apiKey, revision]);
+
+  return (
+    <section>
+      <div className="hero">
+        <span className="eyebrow">COSMOS STAY / REPORTS</span>
+        <h1>Reports</h1>
+        <p>Live Cosmos Stay infrastructure and room inventory summary.</p>
+      </div>
+      {err && <p role="alert" className="notice">{err}</p>}
+      <section className="panel settings">
+        <h2>
+          <FileText size={18} /> Hotel Infrastructure Summary
+        </h2>
+        <pre style={{ overflowX: 'auto' }}>{JSON.stringify(report ?? {}, null, 2)}</pre>
+      </section>
+    </section>
+  );
+}
