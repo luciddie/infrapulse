@@ -23,6 +23,7 @@ from app.api.services import router as services_router
 from app.api.agents import router as agents_router, runtime_router as agent_runtime_router
 from app.api.hotel import router as hotel_router, classify_router as device_classify_router
 from app.api.integrations import router as integrations_router
+from app.api.auth import router as auth_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
 from app.api.metrics import router as metrics_router
@@ -104,6 +105,7 @@ app.include_router(agents_router, dependencies=[Depends(require_api_key)])
 app.include_router(hotel_router, dependencies=[Depends(require_api_key)])
 app.include_router(device_classify_router, dependencies=[Depends(require_api_key)])
 app.include_router(integrations_router, dependencies=[Depends(require_api_key)])
+app.include_router(auth_router)
 app.include_router(agent_runtime_router)
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
 app.include_router(metrics_router)

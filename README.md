@@ -53,6 +53,14 @@ Existing screenshots show the earlier Obsidian workspace.
 ## Security and reliability hardening (v1.4.0)
 
 - Fail-closed production authentication (`ENVIRONMENT=production` requires `API_AUTH_ENABLED=true` and >=32-char `API_KEY`), preserving safe local demo mode.
+
+## Authentication & Session Management (v1.9.1)
+
+- Argon2id password hashing and PostgreSQL-backed `HttpOnly` / `SameSite=Lax` sessions (`24h` standard, `30d` Remember me) surviving Backend and Docker restarts.
+- Atomic initial administrator setup requiring `AUTH_BOOTSTRAP_TOKEN` or `API_KEY` (no default password), CSRF protection (`X-CSRF-Token`) on mutating requests including login/logout/setup, login rate limiting, account lockout, and audit logging.
+- Obsidian Initial Setup, Login, sidebar user/logout, `Settings -> Account & Security` (password change, active session list & revocation), and local CLI recovery (`python -m app.cli.recover_admin`).
+- Full backward compatibility for `X-API-Key`, `X-Agent-Token` (Windows Network Agent), and Network Allowlist.
+- See [Authentication & Session Management](docs/AUTHENTICATION.md).
 - Configurable sliding-window rate limiting on `/api/*` (`RATE_LIMIT_ENABLED`) and optional TLS-capable Helm Ingress.
 - Parameterized Ansible security settings (`env.j2`), fail-closed Grafana admin password (`GF_SECURITY_ADMIN_PASSWORD`), and client-side `AbortController` protection in `DeviceEditor`.
 - See [SECURITY.md](SECURITY.md), [threat model](docs/threat-model.md), and [audit design](docs/audit-design.md).

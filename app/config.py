@@ -1,4 +1,4 @@
-from ipaddress import IPv4Network
+from ipaddress import IPv4Network, ip_address, ip_network
 from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import SecretStr, Field, model_validator
@@ -34,6 +34,18 @@ class Settings(BaseSettings):
     rate_limit_requests: int = Field(default=120, ge=1, le=10000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
 
+    session_cookie_name: str = "infrapulse_session"
+    csrf_cookie_name: str = "infrapulse_csrf"
+    session_ttl_hours: int = Field(default=24, ge=1, le=168)
+    session_remember_days: int = Field(default=30, ge=1, le=90)
+    session_cookie_secure: bool | None = None
+    auth_bootstrap_token: SecretStr | None = None
+    trusted_proxies: str = ""
+    auth_login_rate_limit_requests: int = Field(default=10, ge=1, le=200)
+    auth_login_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    auth_lockout_threshold: int = Field(default=5, ge=3, le=50)
+    auth_lockout_minutes: int = Field(default=15, ge=1, le=1440)
+
     @model_validator(mode="after")
     def validate_security(self):
         load_retention_policy(self.retention_policy_json.get_secret_value(),
@@ -54,6 +66,13 @@ class Settings(BaseSettings):
             raise ValueError("ALLOWED_NETWORKS must contain valid IPv4 CIDRs") from None
         if self.network_policy_enabled and not networks:
             raise ValueError("Network policy requires at least one allowed CIDR")
+        for item in self.trusted_proxies.split(","):
+            raw = item.strip()
+            if raw:
+                try:
+                    ip_network(raw, strict=False)
+                except ValueError:
+                    raise ValueError("TRUSTED_PROXIES must contain valid IP addresses or CIDRs") from None
         return self
 
     retention_policy_json: SecretStr = SecretStr('{"enabled":false}')

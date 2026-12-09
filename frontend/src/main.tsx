@@ -1,7 +1,10 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Activity, Radar, ArrowUpRight, Check, CircleAlert, LayoutDashboard, Network, Search, Server, Settings, RefreshCw, Shield, X, Laptop, Clock, Database} from 'lucide-react';
+import {Activity, Radar, ArrowUpRight, Check, CircleAlert, LayoutDashboard, LogOut, Network, Search, Server, Settings, RefreshCw, Shield, User as UserIcon, X, Laptop, Clock, Database} from 'lucide-react';
 import './style.css';
+import {AccountSecurityPanel} from './auth/AccountSecurityPanel';
+import {AuthGate} from './auth/AuthGate';
+import {AuthUser, fetchAuthStatus, installAuthFetchInterceptor, logoutSession} from './auth/api';
 import {DiagnosticsPage} from './diagnostics/DiagnosticsPage';
 import {OperationsPage} from './operations/OperationsPage';
 import {TopologyPage} from './topology/TopologyPage';
@@ -25,8 +28,26 @@ async function request<T>(path:string,key:string,signal:AbortSignal):Promise<T>{
  if(!response.ok)throw new Error(response.status===401?'API key required or incorrect':`Request failed (${response.status})`);
  return response.json() as Promise<T>;
 }
+const VALID_PAGES:Page[]=['Topology','Overview','Operations','Devices','Discovery','Network Agents','Hotel Rooms','Switches','Access Points','IP Phones','Televisions','Monitoring','Diagnostics','Incidents','Port Incidents','Configuration Backups','Configuration Changes','VLAN Intelligence','Maintenance','Storage Management','History','Events','Assets','Conflicts','Reports','Integrations','Settings'];
+function readSavedPage():Page{
+ try{
+  const hash=decodeURIComponent(window.location.hash.replace(/^#/,''));
+  if(VALID_PAGES.includes(hash as Page))return hash as Page;
+ }catch{}
+ return 'Overview';
+}
 function App(){
- const [page,setPage]=useState<Page>('Overview');
+ const [page,setPage]=useState<Page>(readSavedPage);
+ const [authChecking,setAuthChecking]=useState(true);
+ const [authRevision,setAuthRevision]=useState(0);
+ const [backendUnavailable,setBackendUnavailable]=useState(false);
+ const [apiAuthEnabled,setApiAuthEnabled]=useState(false);
+ const [needsSetup,setNeedsSetup]=useState(false);
+ const [setupRequiresToken,setSetupRequiresToken]=useState(false);
+ const [authUser,setAuthUser]=useState<AuthUser|null>(null);
+ const [sessionExpiresAt,setSessionExpiresAt]=useState<string|undefined>(undefined);
+ const [sessionRememberMe,setSessionRememberMe]=useState<boolean|undefined>(undefined);
+ const [authNotice,setAuthNotice]=useState('');
  const [data,setData]=useState<State|null>(null);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(true);
@@ -40,6 +61,44 @@ function App(){
  const [pageSize,setPageSize]=useState(24);
  const [selected,setSelected]=useState<Device|null>(null);
  const [monitorDevice,setMonitorDevice]=useState<Device|null>(null);
+ useEffect(()=>{
+  try{
+   const nextHash=page==='Overview'?'':'#'+encodeURIComponent(page);
+   if(window.location.hash!==nextHash)window.history.replaceState(null,'',nextHash||window.location.pathname+window.location.search);
+  }catch{}
+ },[page]);
+ useEffect(()=>{
+  installAuthFetchInterceptor(()=>{
+   setAuthUser(null);
+   setAuthNotice('Your session expired or was revoked. Sign in again to continue.');
+  });
+  const c=new AbortController();
+  setAuthChecking(true);
+  setBackendUnavailable(false);
+  fetchAuthStatus(c.signal).then(result=>{
+   if(c.signal.aborted)return;
+   setBackendUnavailable(result.backendUnavailable);
+   if(result.status){
+    setApiAuthEnabled(result.status.api_auth_enabled);
+    setNeedsSetup(result.status.needs_setup);
+    setSetupRequiresToken(Boolean(result.status.setup_requires_token));
+    setAuthUser(result.status.authenticated?result.status.user:null);
+    setSessionExpiresAt(result.status.session_expires_at);
+    setSessionRememberMe(result.status.remember_me);
+   }
+  }).finally(()=>{if(!c.signal.aborted)setAuthChecking(false);});
+  return()=>c.abort();
+ },[authRevision]);
+ async function handleLogout(){
+  await logoutSession();
+  setAuthUser(null);
+  setSessionExpiresAt(undefined);
+  setSessionRememberMe(undefined);
+  setAuthNotice('');
+  setKey('');
+  setSelected(null);
+  setMonitorDevice(null);
+ }
  function metadataSaved(updated:Device){
   setSelected(old=>old?.id===updated.id?updated:old);
   setInventory(old=>old?{...old,devices:old.devices.map(d=>d.id===updated.id?updated:d)}:null);
@@ -102,7 +161,16 @@ function App(){
  const monitorDevices=monitorDevice&&!devices.some(d=>d.id===monitorDevice.id)?[monitorDevice,...devices]:devices;
  const display=(v:number)=>data?String(v):'-';
  const open=(p:typeof page)=>{setPage(p);setSelected(null);};
- return <div className="shell"><aside><div className="brand"><div className="mark"><Activity size={26}/></div><div><strong>InfraPulse</strong><small>Infrastructure Intelligence</small></div></div><nav aria-label="Main navigation">{([{label:'Overview',Icon:LayoutDashboard},{label:'Operations',Icon:Activity},{label:'Devices',Icon:Server},{label:'Discovery',Icon:Radar},{label:'Network Agents',Icon:Laptop},{label:'Hotel Rooms',Icon:Server},{label:'Switches',Icon:Network},{label:'Access Points',Icon:Radar},{label:'IP Phones',Icon:Server},{label:'Televisions',Icon:Laptop},{label:'Topology',Icon:Network},{label:'Monitoring',Icon:Activity},{label:'Diagnostics',Icon:Radar},{label:'Incidents',Icon:CircleAlert},{label:'Port Incidents',Icon:Shield},{label:'Configuration Backups',Icon:Server},{label:'Configuration Changes',Icon:Clock},{label:'VLAN Intelligence',Icon:Network},{label:'Maintenance',Icon:Clock},{label:'Storage Management',Icon:Database},{label:'History',Icon:Clock},{label:'Events',Icon:Activity},{label:'Assets',Icon:Server},{label:'Conflicts',Icon:CircleAlert},{label:'Reports',Icon:Database},{label:'Integrations',Icon:Network},{label:'Settings',Icon:Settings}] as const).map(({label,Icon})=><button key={label} aria-current={page===label?'page':undefined} className={page===label?'active':''} onClick={()=>open(label)}><Icon size={20}/>{label}</button>)}</nav><div className="side-status"><i className={data?.ready?'dot good':'dot'}/><div><strong>{data?.ready?'API connected':loading?'Connecting...':'Not connected'}</strong><small>Local infrastructure</small></div></div></aside>
+ if(authChecking){
+  return <div className="auth-screen"><div className="panel auth-card"><p role="status" className="muted">Checking session...</p></div></div>;
+ }
+ if(backendUnavailable){
+  return <div className="auth-screen"><div className="panel auth-card"><span className="eyebrow">CONNECTION / UNAVAILABLE</span><h1>Backend unavailable</h1><p className="muted">InfraPulse cannot reach the API server right now. Check that the backend container is running and healthy, then retry.</p><div className="actions"><button type="button" onClick={()=>setAuthRevision(n=>n+1)}><RefreshCw size={16}/>Retry connection</button></div></div></div>;
+ }
+ if(apiAuthEnabled&&!authUser&&!key){
+  return <AuthGate needsSetup={needsSetup} setupRequiresToken={setupRequiresToken} notice={authNotice} onAuthenticated={res=>{setNeedsSetup(false);setSetupRequiresToken(false);setAuthUser(res.user);setSessionExpiresAt(res.session_expires_at);setSessionRememberMe(res.remember_me);setAuthNotice('');setRevision(n=>n+1);}}/>;
+ }
+ return <div className="shell"><aside><div className="brand"><div className="mark"><Activity size={26}/></div><div><strong>InfraPulse</strong><small>Infrastructure Intelligence</small></div></div><nav aria-label="Main navigation">{([{label:'Overview',Icon:LayoutDashboard},{label:'Operations',Icon:Activity},{label:'Devices',Icon:Server},{label:'Discovery',Icon:Radar},{label:'Network Agents',Icon:Laptop},{label:'Hotel Rooms',Icon:Server},{label:'Switches',Icon:Network},{label:'Access Points',Icon:Radar},{label:'IP Phones',Icon:Server},{label:'Televisions',Icon:Laptop},{label:'Topology',Icon:Network},{label:'Monitoring',Icon:Activity},{label:'Diagnostics',Icon:Radar},{label:'Incidents',Icon:CircleAlert},{label:'Port Incidents',Icon:Shield},{label:'Configuration Backups',Icon:Server},{label:'Configuration Changes',Icon:Clock},{label:'VLAN Intelligence',Icon:Network},{label:'Maintenance',Icon:Clock},{label:'Storage Management',Icon:Database},{label:'History',Icon:Clock},{label:'Events',Icon:Activity},{label:'Assets',Icon:Server},{label:'Conflicts',Icon:CircleAlert},{label:'Reports',Icon:Database},{label:'Integrations',Icon:Network},{label:'Settings',Icon:Settings}] as const).map(({label,Icon})=><button key={label} aria-current={page===label?'page':undefined} className={page===label?'active':''} onClick={()=>open(label)}><Icon size={20}/>{label}</button>)}</nav>{authUser&&<div className="side-user"><div className="side-user-meta"><UserIcon size={18}/><div><strong>{authUser.display_name}</strong><small>@{authUser.username} · {authUser.role}</small></div></div><button type="button" className="side-logout" aria-label="Log out" onClick={()=>void handleLogout()}><LogOut size={16}/></button></div>}<div className="side-status"><i className={data?.ready?'dot good':'dot'}/><div><strong>{data?.ready?'API connected':loading?'Connecting...':'Not connected'}</strong><small>Local infrastructure</small></div></div></aside>
  <main><header><label className="search"><Search size={18}/><input aria-label="Search all devices" maxLength={255} placeholder="Search devices, IP, vendors..." value={query} onChange={e=>{setQuery(e.target.value);setInventoryPage(0);setSelected(null);setPage('Devices')}}/></label><button className="icon-btn" aria-label="Refresh data" onClick={()=>{setInventoryPage(0);setRevision(n=>n+1)}}><RefreshCw size={18}/></button><button className="avatar" aria-label="Connection settings" onClick={()=>open('Settings')}><Shield size={18}/></button></header>
  {error&&<div role="alert" className="notice"><CircleAlert size={20}/><span>{error}. Check the local API connection or enter an API key in Settings.</span><button onClick={()=>open('Settings')}>Settings</button></div>}
  {loading&&<p role="status" className="muted">Connecting to infrastructure...</p>}
@@ -132,7 +200,7 @@ function App(){
  {page==='Events'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / EVENTS</span><h1>Events</h1><p>Recorded network and availability changes</p></div><EventTimeline apiKey={key} revision={revision}/></section>}
  {page==='Assets'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / ASSETS</span><h1>Assets</h1><p>Inventory groups and site distribution</p></div><AssetOverview apiKey={key} revision={revision} onChanged={()=>setRevision(n=>n+1)}/></section>}
  {page==='Conflicts'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / CONFLICTS</span><h1>IP conflicts</h1><p>Conflicting network identity observations</p></div><ConflictCenter apiKey={key} revision={revision}/></section>}
- {page==='Settings'&&<section><div className="hero"><span className="eyebrow">SYSTEM / CONNECTION</span><h1>Settings</h1><p>Local API connection</p></div><form className="panel settings" onSubmit={e=>{e.preventDefault();setSelected(null);setMonitorDevice(null);setKey(draft);setDraft('');setRevision(n=>n+1);}}><h2>API authentication</h2><p>Optional API key. Kept only in memory until the page is reloaded; not stored in browser storage.</p><label>API key<input type="password" autoComplete="off" value={draft} onChange={e=>setDraft(e.target.value)}/></label><div className="actions"><button type="submit">Apply key</button><button type="button" onClick={()=>{setSelected(null);setMonitorDevice(null);setKey('');setDraft('');setRevision(n=>n+1)}}>Clear key</button></div></form><SystemInfoPanel apiKey={key} revision={revision}/></section>}
+ {page==='Settings'&&<section><div className="hero"><span className="eyebrow">SYSTEM / CONNECTION</span><h1>Settings</h1><p>Account security, active sessions, and system information</p></div><AccountSecurityPanel user={authUser} sessionExpiresAt={sessionExpiresAt} rememberMe={sessionRememberMe} onLogout={()=>void handleLogout()} onSessionRevokedCurrent={()=>{setAuthUser(null);setAuthNotice('Current session revoked. Sign in again.');}}/><form className="panel settings" onSubmit={e=>{e.preventDefault();setSelected(null);setMonitorDevice(null);setKey(draft);setDraft('');setRevision(n=>n+1);}}><h2>API key override (optional)</h2><p>Not required when signed in. Kept only in memory until the page is reloaded; not stored in browser storage.</p><label>API key<input type="password" autoComplete="off" value={draft} onChange={e=>setDraft(e.target.value)}/></label><div className="actions"><button type="submit">Apply key</button><button type="button" onClick={()=>{setSelected(null);setMonitorDevice(null);setKey('');setDraft('');setRevision(n=>n+1)}}>Clear key</button></div></form><SystemInfoPanel apiKey={key} revision={revision}/></section>}
  {selected&&<section className="inspector panel" aria-label="Device details"><div className="panel-head"><h2>Device details</h2><button aria-label="Close details" onClick={()=>setSelected(null)}><X size={19}/></button></div><Server size={32}/><h2>{selected.display_name||selected.hostname||selected.ip_address}</h2><dl>{Object.entries({'Device UID':selected.device_uid,'IP address':selected.ip_address,'Hostname':selected.hostname,'MAC':selected.mac_address,'Vendor':selected.vendor,'Status':selected.status,'First seen':selected.first_seen,'Last seen':selected.last_seen,'Updated':selected.updated_at}).map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v??'Unknown'}</dd></React.Fragment>)}</dl><DeviceEditor key={`editor-${selected.id}`} device={selected} apiKey={key} onSaved={metadataSaved}/><DeviceAuditHistory key={`audit-${selected.id}`} deviceId={selected.id} apiKey={key} revision={revision}/><DeviceNetworkHistory key={`network-${selected.id}`} deviceId={selected.id} apiKey={key} revision={revision}/><button className="detail-action" onClick={()=>{setMonitorDevice(selected);open('Monitoring')}}>View health history</button><button className="detail-action" disabled={!selected.device_uid} onClick={()=>{setMonitorDevice(selected);open('Diagnostics')}}>Open diagnostics</button></section>}
  <footer>InfraPulse  /  Obsidian workspace <span>Local workspace</span></footer></main></div>
 }
