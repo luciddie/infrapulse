@@ -175,6 +175,7 @@ def execute_scan_job(
     interfaces: list[dict],
 ) -> None:
     job_uid = job["job_uid"]
+    lease_token = job.get("lease_token")
     target_cidr = job["target_cidr"]
     workers = max(1, min(int(job.get("workers") or 4), 16))
     resolve_dns = bool(job.get("resolve_dns", True))
@@ -237,6 +238,7 @@ def execute_scan_job(
         client.post_json(
             f"/api/agent-runtime/jobs/{job_uid}/results",
             {
+                "lease_token": lease_token,
                 "status": "completed",
                 "hosts": batch_hosts,
                 "completed_segments": [target_cidr],
@@ -262,6 +264,7 @@ def execute_scan_job(
             progress_resp = client.post_json(
                 f"/api/agent-runtime/jobs/{job_uid}/progress",
                 {
+                    "lease_token": lease_token,
                     "progress_done": done_count,
                     "progress_total": total_hosts,
                     "current_segment": seg_cidr,
@@ -307,6 +310,7 @@ def execute_scan_job(
         progress_resp = client.post_json(
             f"/api/agent-runtime/jobs/{job_uid}/progress",
             {
+                "lease_token": lease_token,
                 "progress_done": done_count,
                 "progress_total": total_hosts,
                 "current_segment": seg_cidr,
@@ -320,6 +324,7 @@ def execute_scan_job(
     client.post_json(
         f"/api/agent-runtime/jobs/{job_uid}/results",
         {
+            "lease_token": lease_token,
             "status": "cancelled" if cancelled else "completed",
             "hosts": discovered_hosts,
             "completed_segments": completed_segments,

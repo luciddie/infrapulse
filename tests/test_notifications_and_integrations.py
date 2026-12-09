@@ -161,3 +161,17 @@ def test_cudy_import_and_segmentation_audit():
     res = client.post(f"/api/segmentation/findings/{first_id}/resolve")
     assert res.status_code == 200
     assert res.json()["finding"]["resolution_status"] == "resolved"
+
+    # Simulate process restart: clear in-memory caches and verify PostgreSQL persistence
+    cudy_store.reset()
+    segmentation_store.reset()
+    cudy_persisted = client.get("/api/integrations/cudy/status").json()
+    assert cudy_persisted["connection_status"] == "import-only"
+    assert cudy_persisted["ap_count"] == 1
+    seg_persisted = client.get("/api/segmentation/findings").json()
+    assert seg_persisted["total"] == len(findings)
+    assert any(f["id"] == first_id and f["resolution_status"] == "resolved" for f in seg_persisted["findings"])
+
+    # Invalid management_cidr fails validation cleanly
+    bad_audit = client.post("/api/segmentation/audit", json={"management_cidr": "not-a-cidr"})
+    assert bad_audit.status_code == 422

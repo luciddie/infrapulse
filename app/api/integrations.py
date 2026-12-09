@@ -1,4 +1,4 @@
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -120,7 +120,7 @@ def integrations_status(db: Session = Depends(get_db)):
                 for s in switches
             ],
         },
-        "cudy": cudy_store.status(),
+        "cudy": cudy_store.status(db=db),
     }
 
 
@@ -146,8 +146,8 @@ class CudyImportRequest(BaseModel):
 
 
 @router.get("/integrations/cudy/status")
-def cudy_status():
-    return cudy_store.status()
+def cudy_status(db: Session = Depends(get_db)):
+    return cudy_store.status(db=db)
 
 
 @router.post("/integrations/cudy/import")
@@ -167,9 +167,16 @@ class SegmentationAuditRequest(BaseModel):
     expected_ssids: dict[str, int] | None = None
     observed_aps: list[dict] | None = None
 
+    @field_validator("management_cidr")
+    @classmethod
+    def validate_management_cidr(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return str(IPv4Network(value.strip(), strict=False))
+
 
 @router.post("/segmentation/audit")
-def run_segmentation_audit(payload: SegmentationAuditRequest):
+def run_segmentation_audit(payload: SegmentationAuditRequest, db: Session = Depends(get_db)):
     findings = evaluate_segmentation(
         expected_vlans=payload.expected_vlans,
         configured_vlans=payload.configured_vlans,
@@ -179,21 +186,24 @@ def run_segmentation_audit(payload: SegmentationAuditRequest):
         management_cidr=payload.management_cidr,
         expected_ssids=payload.expected_ssids,
         observed_aps=payload.observed_aps,
+        db=db,
     )
+    db.commit()
     return {"total": len(findings), "findings": findings}
 
 
 @router.get("/segmentation/findings")
-def list_segmentation_findings():
-    findings = segmentation_store.list_findings()
+def list_segmentation_findings(db: Session = Depends(get_db)):
+    findings = segmentation_store.list_findings(db=db)
     return {"total": len(findings), "findings": findings}
 
 
 @router.post("/segmentation/findings/{finding_id}/resolve")
-def resolve_segmentation_finding(finding_id: str):
-    item = segmentation_store.resolve_finding(finding_id)
+def resolve_segmentation_finding(finding_id: str, db: Session = Depends(get_db)):
+    item = segmentation_store.resolve_finding(finding_id, db=db)
     if item is None:
         raise HTTPException(status_code=404, detail="Finding not found")
+    db.commit()
     return {"finding": item}
 
 

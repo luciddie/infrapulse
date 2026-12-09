@@ -69,6 +69,7 @@ class HeartbeatRequest(BaseModel):
 
 
 class ProgressRequest(BaseModel):
+    lease_token: str | None = Field(default=None, max_length=64)
     progress_done: int = Field(ge=0)
     progress_total: int = Field(ge=1)
     current_segment: str | None = Field(default=None, max_length=64)
@@ -90,6 +91,7 @@ class DiscoveredHostPayload(BaseModel):
 
 
 class JobResultsRequest(BaseModel):
+    lease_token: str | None = Field(default=None, max_length=64)
     status: Literal["completed", "cancelled", "failed"] = "completed"
     hosts: list[DiscoveredHostPayload] = Field(default_factory=list, max_length=4096)
     completed_segments: list[str] = Field(default_factory=list, max_length=256)
@@ -259,7 +261,7 @@ def agent_claim_job(
     db.commit()
     if job is None:
         return {"job": None}
-    return {"job": repo.serialize_job(job)}
+    return {"job": repo.serialize_job(job, include_lease=True)}
 
 
 @runtime_router.post("/jobs/{job_uid}/progress")
@@ -275,6 +277,12 @@ def agent_job_progress(
         raise HTTPException(status_code=400, detail="Invalid job UID") from exc
     if job is None or job.agent_id != agent.id:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.status in {"completed", "cancelled"}:
+        return {"status": "ok", "job": repo.serialize_job(job)}
+    if not repo.verify_job_lease(job, payload.lease_token):
+        raise HTTPException(status_code=409, detail="Stale or invalid job lease")
+    if not repo.verify_job_lease(job, payload.lease_token):
+        raise HTTPException(status_code=409, detail="Stale or invalid job lease")
     repo.update_job_progress(
         db,
         job,
@@ -300,6 +308,10 @@ def agent_job_results(
         raise HTTPException(status_code=400, detail="Invalid job UID") from exc
     if job is None or job.agent_id != agent.id:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.status in {"completed", "cancelled"}:
+        return {"status": "ok", "job": repo.serialize_job(job)}
+    if not repo.verify_job_lease(job, payload.lease_token):
+        raise HTTPException(status_code=409, detail="Stale or invalid job lease")
 
     repo.complete_job_with_results(
         db,

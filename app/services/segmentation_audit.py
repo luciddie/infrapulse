@@ -7,31 +7,48 @@ import ipaddress
 import threading
 from uuid import uuid4
 
+from sqlalchemy.orm import Session
+
+from app.models.network_agent import IntegrationSnapshot
+
 
 class SegmentationAuditStore:
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._findings: list[dict] = []
 
     def reset(self) -> None:
         with self._lock:
             self._findings.clear()
 
-    def save_findings(self, findings: list[dict]) -> list[dict]:
+    def save_findings(self, findings: list[dict], db: Session | None = None) -> list[dict]:
         with self._lock:
             self._findings = list(findings)
+            if db is not None:
+                snap = db.get(IntegrationSnapshot, "segmentation_findings")
+                if snap is None:
+                    db.add(IntegrationSnapshot(key="segmentation_findings", payload_json={"findings": self._findings}))
+                else:
+                    snap.payload_json = {"findings": self._findings}
+                db.flush()
             return list(self._findings)
 
-    def list_findings(self) -> list[dict]:
+    def list_findings(self, db: Session | None = None) -> list[dict]:
         with self._lock:
+            if db is not None:
+                snap = db.get(IntegrationSnapshot, "segmentation_findings")
+                if snap is not None and isinstance(snap.payload_json, dict):
+                    return list(snap.payload_json.get("findings", []))
             return list(self._findings)
 
-    def resolve_finding(self, finding_id: str) -> dict | None:
+    def resolve_finding(self, finding_id: str, db: Session | None = None) -> dict | None:
         with self._lock:
-            for item in self._findings:
+            items = self.list_findings(db=db)
+            for item in items:
                 if item["id"] == finding_id:
                     item["resolution_status"] = "resolved"
                     item["resolved_at"] = datetime.now(timezone.utc).isoformat()
+                    self.save_findings(items, db=db)
                     return dict(item)
         return None
 
@@ -49,6 +66,7 @@ def evaluate_segmentation(
     management_cidr: str | None = None,
     expected_ssids: dict[str, int] | None = None,
     observed_aps: list[dict] | None = None,
+    db: Session | None = None,
 ) -> list[dict]:
     """Evaluate segmentation gaps without mutating network configuration."""
     now = datetime.now(timezone.utc).isoformat()
@@ -152,4 +170,4 @@ def evaluate_segmentation(
                 }
             )
 
-    return segmentation_store.save_findings(findings)
+    return segmentation_store.save_findings(findings, db=db)

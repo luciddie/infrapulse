@@ -159,6 +159,20 @@ def test_agent_registration_auth_job_lifecycle_and_cancellation(monkeypatch):
     assert claim.status_code == 200
     assert claim.json()["job"]["job_uid"] == job_uid
     assert claim.json()["job"]["status"] == "running"
+    lease_token = claim.json()["job"]["lease_token"]
+    assert lease_token
+
+    # Stale or mismatched lease_token is rejected with 409 Conflict
+    stale_prog = client.post(
+        f"/api/agent-runtime/jobs/{job_uid}/progress",
+        headers={"X-Agent-Token": token},
+        json={
+            "lease_token": "stale-lease-token",
+            "progress_done": 10,
+            "progress_total": 254,
+        },
+    )
+    assert stale_prog.status_code == 409
 
     # Progress update + operator cancel request
     cancel = client.post(f"/api/agents/jobs/{job_uid}/cancel")
@@ -169,6 +183,7 @@ def test_agent_registration_auth_job_lifecycle_and_cancellation(monkeypatch):
         f"/api/agent-runtime/jobs/{job_uid}/progress",
         headers={"X-Agent-Token": token},
         json={
+            "lease_token": lease_token,
             "progress_done": 64,
             "progress_total": 254,
             "current_segment": "192.168.2.0/24",
@@ -183,6 +198,7 @@ def test_agent_registration_auth_job_lifecycle_and_cancellation(monkeypatch):
         f"/api/agent-runtime/jobs/{job_uid}/results",
         headers={"X-Agent-Token": token},
         json={
+            "lease_token": lease_token,
             "status": "completed",
             "hosts": [
                 {
@@ -219,11 +235,13 @@ def test_agent_registration_auth_job_lifecycle_and_cancellation(monkeypatch):
     )
     assert mon_job.status_code == 201
     mon_uid = mon_job.json()["job"]["job_uid"]
-    assert client.post("/api/agent-runtime/jobs/claim", headers={"X-Agent-Token": token}).status_code == 200
+    mon_claim = client.post("/api/agent-runtime/jobs/claim", headers={"X-Agent-Token": token}).json()
+    mon_lease = mon_claim["job"]["lease_token"]
     mon_res = client.post(
         f"/api/agent-runtime/jobs/{mon_uid}/results",
         headers={"X-Agent-Token": token},
         json={
+            "lease_token": mon_lease,
             "status": "completed",
             "hosts": [{"ip": "192.168.2.10", "status": "online", "latency_ms": 1.8}],
             "completed_segments": ["192.168.2.10/32"],

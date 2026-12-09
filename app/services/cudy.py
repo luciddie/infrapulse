@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.device import Device
+from app.models.network_agent import IntegrationSnapshot
 from app.repositories.devices import normalize_mac
 from app.services.device_classifier import ClassificationResult, apply_classification
 
@@ -28,17 +29,29 @@ class CudyStateStore:
             self._mode = "unconfigured"
             self._error = None
 
-    def record_import(self, aps: list[dict]) -> dict:
+    def record_import(self, aps: list[dict], db: Session | None = None) -> dict:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
             self._aps = list(aps)
             self._last_sync = now
-            self._mode = "imported_export"
+            self._mode = "import-only"
             self._error = None
-            return self.status()
+            payload = self.status()
+            if db is not None:
+                snap = db.get(IntegrationSnapshot, "cudy_c200p")
+                if snap is None:
+                    db.add(IntegrationSnapshot(key="cudy_c200p", payload_json=payload))
+                else:
+                    snap.payload_json = payload
+                db.flush()
+            return payload
 
-    def status(self) -> dict:
+    def status(self, db: Session | None = None) -> dict:
         with self._lock:
+            if db is not None:
+                snap = db.get(IntegrationSnapshot, "cudy_c200p")
+                if snap is not None and isinstance(snap.payload_json, dict):
+                    return dict(snap.payload_json)
             return {
                 "integration": "cudy_c200p",
                 "mode": "read_only",
@@ -110,7 +123,7 @@ def ingest_cudy_export(db: Session, aps_payload: list[dict]) -> dict:
             dev.display_name = str(ap_entry["name"])[:255]
 
     db.flush()
-    status = cudy_store.record_import(normalized_aps)
+    status = cudy_store.record_import(normalized_aps, db=db)
     return {
         "imported_aps": len(normalized_aps),
         "matched_devices": matched_devices,

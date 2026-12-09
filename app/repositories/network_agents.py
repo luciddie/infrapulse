@@ -52,8 +52,8 @@ def serialize_agent(agent: NetworkAgent, now: datetime | None = None) -> dict:
     }
 
 
-def serialize_job(job: AgentJob) -> dict:
-    return {
+def serialize_job(job: AgentJob, *, include_lease: bool = False) -> dict:
+    payload = {
         "id": job.id,
         "job_uid": str(job.job_uid),
         "agent_id": job.agent_id,
@@ -76,6 +76,9 @@ def serialize_job(job: AgentJob) -> dict:
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "completed_at": job.completed_at.isoformat() if job.completed_at else None,
     }
+    if include_lease:
+        payload["lease_token"] = job.lease_token
+    return payload
 
 
 def create_agent(
@@ -252,10 +255,22 @@ def claim_next_job(db: Session, agent: NetworkAgent, lease_seconds: int = 600) -
         db.flush()
         return None
     job.status = "running"
+    job.lease_token = secrets.token_urlsafe(24)
     job.started_at = job.started_at or now
     job.updated_at = now
     db.flush()
     return job
+
+
+def verify_job_lease(job: AgentJob, lease_token: str | None) -> bool:
+    """Verify job is currently running and matches the active lease fencing token."""
+    if job.status != "running":
+        return False
+    if job.lease_token is None:
+        return True
+    if not lease_token:
+        return False
+    return hmac.compare_digest(job.lease_token, lease_token)
 
 
 def cancel_job(db: Session, job: AgentJob) -> AgentJob:
