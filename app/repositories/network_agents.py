@@ -64,6 +64,14 @@ def serialize_job(job: AgentJob, *, include_lease: bool = False) -> dict:
         "resolve_dns": job.resolve_dns,
         "segment_prefix": job.segment_prefix,
         "status": job.status,
+        "attempt_count": job.attempt_count,
+        "max_attempts": job.max_attempts,
+        "execution_timeout": job.execution_timeout,
+        "lease_expires_at": job.lease_expires_at.isoformat() if job.lease_expires_at else None,
+        "last_progress_at": job.last_progress_at.isoformat() if job.last_progress_at else None,
+        "next_retry_at": job.next_retry_at.isoformat() if job.next_retry_at else None,
+        "failure_reason": job.failure_reason,
+        "policy_id": job.policy_id,
         "cancel_requested": job.cancel_requested,
         "progress_done": job.progress_done,
         "progress_total": job.progress_total,
@@ -168,6 +176,34 @@ def is_cidr_allowed_for_agent(agent: NetworkAgent, target_cidr: str) -> bool:
         return False
 
 
+DEFAULT_EXECUTION_TIMEOUTS: dict[str, int] = {
+    "ping_batch": 45,
+    "arp_refresh": 90,
+    "scan_cidr": 300,
+    "scan_segmented": 900,
+}
+
+DEFAULT_LEASE_SECONDS: dict[str, int] = {
+    "ping_batch": 60,
+    "arp_refresh": 120,
+    "scan_cidr": 180,
+    "scan_segmented": 300,
+}
+
+
+def get_default_execution_timeout(job_type: str) -> int:
+    return DEFAULT_EXECUTION_TIMEOUTS.get(job_type, 300)
+
+
+def get_lease_duration_seconds(job_type: str, execution_timeout: int) -> int:
+    base = DEFAULT_LEASE_SECONDS.get(job_type, 180)
+    return max(30, min(max(base, execution_timeout + 15), 300))
+
+
+def compute_retry_backoff_seconds(attempt_count: int) -> int:
+    return min(300, 10 * (2 ** max(0, attempt_count - 1)))
+
+
 def create_job(
     db: Session,
     *,
@@ -179,6 +215,9 @@ def create_job(
     resolve_dns: bool,
     segment_prefix: int | None,
     completed_segments: list[str] | None = None,
+    max_attempts: int = 3,
+    execution_timeout: int | None = None,
+    policy_id: int | None = None,
 ) -> AgentJob:
     network = ipaddress.IPv4Network(target_cidr, strict=False)
     norm_cidr = str(network)
@@ -194,6 +233,7 @@ def create_job(
         if existing is not None:
             return existing
     total_hosts = max(1, network.num_addresses - 2) if network.prefixlen < 31 else network.num_addresses
+    timeout_val = execution_timeout if execution_timeout is not None else get_default_execution_timeout(job_type)
     job = AgentJob(
         agent_id=agent.id,
         job_type=job_type,
@@ -203,6 +243,10 @@ def create_job(
         resolve_dns=resolve_dns,
         segment_prefix=segment_prefix,
         status="queued",
+        attempt_count=0,
+        max_attempts=max(1, min(max_attempts, 10)),
+        execution_timeout=max(5, min(timeout_val, 3600)),
+        policy_id=policy_id,
         progress_done=0,
         progress_total=total_hosts,
         progress_percent=0.0,
@@ -224,26 +268,65 @@ def get_job_by_uid(db: Session, job_uid: str | UUID) -> AgentJob | None:
     return db.scalar(select(AgentJob).where(AgentJob.job_uid == uid))
 
 
-def claim_next_job(db: Session, agent: NetworkAgent, lease_seconds: int = 600) -> AgentJob | None:
+def recover_expired_jobs(db: Session, agent_id: int | None = None) -> int:
+    """Recover running jobs whose lease or execution timeout expired, with bounded retries and backoff."""
     now = datetime.now(timezone.utc)
-    stale_cutoff = now - timedelta(seconds=lease_seconds)
-    stale_jobs = list(
-        db.scalars(
-            select(AgentJob).where(
-                AgentJob.agent_id == agent.id,
-                AgentJob.status == "running",
-                AgentJob.updated_at < stale_cutoff,
-            )
+    stmt = select(AgentJob).where(AgentJob.status == "running")
+    if agent_id is not None:
+        stmt = stmt.where(AgentJob.agent_id == agent_id)
+    running_jobs = list(db.scalars(stmt))
+    recovered = 0
+    for job in running_jobs:
+        lease_expired = job.lease_expires_at is not None and job.lease_expires_at < now
+        legacy_timeout = (
+            job.lease_expires_at is None
+            and job.updated_at is not None
+            and job.updated_at < now - timedelta(seconds=job.execution_timeout or 600)
         )
-    )
-    for stale in stale_jobs:
-        stale.status = "queued"
-        stale.updated_at = now
+        exec_timed_out = (
+            job.started_at is not None
+            and (now - job.started_at).total_seconds() > (job.execution_timeout or 600)
+            and (job.last_progress_at is None or (now - job.last_progress_at).total_seconds() > (job.execution_timeout or 600))
+        )
+        if not (lease_expired or legacy_timeout or exec_timed_out):
+            continue
 
+        reason = "execution_timeout" if (exec_timed_out and not lease_expired) else "lease_expired"
+        if job.attempt_count >= job.max_attempts:
+            job.status = "failed"
+            job.lease_token = None
+            job.lease_expires_at = None
+            job.completed_at = now
+            job.failure_reason = "max_attempts_exceeded"
+            job.error_message = (
+                f"Job failed after {job.attempt_count}/{job.max_attempts} attempts ({reason})"
+            )
+            job.updated_at = now
+        else:
+            backoff = compute_retry_backoff_seconds(job.attempt_count)
+            job.status = "queued"
+            job.lease_token = None
+            job.lease_expires_at = None
+            job.next_retry_at = now + timedelta(seconds=backoff)
+            job.failure_reason = reason
+            job.updated_at = now
+        recovered += 1
+    if recovered:
+        db.flush()
+    return recovered
+
+
+def claim_next_job(db: Session, agent: NetworkAgent, lease_seconds: int | None = None) -> AgentJob | None:
+    recover_expired_jobs(db, agent_id=agent.id)
+    now = datetime.now(timezone.utc)
     priority_order = case((AgentJob.job_type == "ping_batch", 0), else_=1)
     job = db.scalar(
         select(AgentJob)
-        .where(AgentJob.agent_id == agent.id, AgentJob.status == "queued")
+        .where(
+            AgentJob.agent_id == agent.id,
+            AgentJob.status == "queued",
+            (AgentJob.next_retry_at.is_(None)) | (AgentJob.next_retry_at <= now),
+        )
         .order_by(priority_order, AgentJob.created_at.asc())
         .limit(1)
     )
@@ -251,12 +334,30 @@ def claim_next_job(db: Session, agent: NetworkAgent, lease_seconds: int = 600) -
         return None
     if job.cancel_requested:
         job.status = "cancelled"
+        job.failure_reason = "cancelled"
         job.completed_at = now
         db.flush()
         return None
+    lease_ttl = lease_seconds if lease_seconds is not None else get_lease_duration_seconds(
+        job.job_type, job.execution_timeout
+    )
     job.status = "running"
+    job.attempt_count = (job.attempt_count or 0) + 1
     job.lease_token = secrets.token_urlsafe(24)
+    job.lease_expires_at = now + timedelta(seconds=lease_ttl)
     job.started_at = job.started_at or now
+    job.last_progress_at = now
+    job.next_retry_at = None
+    job.updated_at = now
+    db.flush()
+    return job
+
+
+def extend_job_lease(db: Session, job: AgentJob) -> AgentJob:
+    now = datetime.now(timezone.utc)
+    lease_ttl = get_lease_duration_seconds(job.job_type, job.execution_timeout)
+    job.lease_expires_at = now + timedelta(seconds=lease_ttl)
+    job.last_progress_at = now
     job.updated_at = now
     db.flush()
     return job
@@ -301,7 +402,11 @@ def update_job_progress(
     job.current_segment = current_segment
     if completed_segments is not None:
         job.completed_segments_json = completed_segments
-    job.updated_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    lease_ttl = get_lease_duration_seconds(job.job_type, job.execution_timeout)
+    job.last_progress_at = now
+    job.lease_expires_at = now + timedelta(seconds=lease_ttl)
+    job.updated_at = now
     db.flush()
     return job
 
@@ -314,8 +419,9 @@ def complete_job_with_results(
     hosts: list[dict],
     completed_segments: list[str] | None,
     error_message: str | None = None,
+    failure_reason: str | None = None,
 ) -> AgentJob:
-    if job.status in {"completed", "cancelled"}:
+    if job.status in {"completed", "cancelled", "failed"}:
         return job
     now = datetime.now(timezone.utc)
     online_count = 0
@@ -361,6 +467,14 @@ def complete_job_with_results(
 
     job.status = status
     job.error_message = error_message
+    if status == "failed":
+        job.failure_reason = failure_reason or "agent_error"
+    elif status == "cancelled":
+        job.failure_reason = "cancelled"
+    else:
+        job.failure_reason = None
+    job.lease_token = None
+    job.lease_expires_at = None
     job.completed_at = now
     job.updated_at = now
     if status == "completed":

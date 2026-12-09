@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     monitoring_enabled: bool = False
     monitoring_interval: int = Field(default=60, ge=1)
     monitoring_workers: int = Field(default=4, ge=1, le=16)
+    agent_monitoring_scheduler_enabled: bool = True
+    agent_monitoring_tick_seconds: int = Field(default=5, ge=1, le=60)
+    integration_encryption_key: SecretStr | None = None
     incident_failure_threshold: int = Field(default=3, ge=1)
     service_incident_failure_threshold: int = Field(default=3, ge=1)
     telegram_enabled: bool = False

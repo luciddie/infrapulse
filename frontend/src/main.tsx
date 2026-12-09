@@ -15,6 +15,7 @@ import {VlanIntelligence} from './topology/VlanIntelligence';
 import {Maintenance} from './topology/Maintenance';
 import {StorageManagement} from './topology/StorageManagement';
 import {AgentsPage} from './agents/AgentsPage';
+import {MonitoringPoliciesPanel} from './monitoring/MonitoringPoliciesPanel';
 import {HotelRoomsPage, CategoryFleetPage, IntegrationsPage, ReportsPage} from './hotel/HotelPages';
 
 type Metadata={site:string|null;display_name:string|null;category:string|null;location:string|null;floor:string|null;zone:string|null;asset_tag:string|null;notes:string|null};
@@ -287,6 +288,7 @@ function Workspace({page,apiKey,devices,revision,initialDeviceId,scanId,scanStat
  {page==='Incidents'&&<div className="panel inventory-tools"><label>Incident status<select aria-label="Filter incidents" value={incidentFilter} onChange={e=>setIncidentFilter(e.target.value)}><option value="all">All incidents</option><option value="open">Open</option><option value="resolved">Resolved</option></select></label><span>Open: {rows.filter(r=>r.status==='open').length} / Resolved: {rows.filter(r=>r.status==='resolved').length} (loaded)</span></div>}
  <section className="panel workspace-table"><h2>{page==='Discovery'?'Server interfaces':page==='Monitoring'?'Configured services':page==='History'?'Scan history':'Recorded incidents'}</h2><p>Loaded records: {rows.length}{page!=='Discovery'?' (up to 100 per category)':''}</p>{busy?<p role="status">Loading...</p>:problem&&rows.length===0?<p>Records unavailable.</p>:rows.length?<>{table(page==='Incidents'?rows.filter(r=>incidentFilter==='all'||r.status===incidentFilter):rows,columns[page])}{page==='History'&&rows.filter(r=>r.status==='completed'&&typeof r.id==='string').map(r=><button className="detail-action" key={String(r.id)} onClick={()=>setResultId(String(r.id))}>View results: {String(r.network)} / {String(r.id)}</button>)}</>:<p className="empty">No records available.</p>}</section>
  {page==='Monitoring'&&<MonitoringConfig apiKey={apiKey} revision={revision}/>}
+ {page==='Monitoring'&&<MonitoringPoliciesPanel apiKey={apiKey} revision={revision}/>}
  {page==='Monitoring'&&<section className="panel workspace-table"><h2>Device health history</h2><label>Device <select value={deviceId} onChange={e=>setDeviceId(e.target.value)}><option value="">Select a loaded device</option>{devices.map(d=><option key={d.id} value={d.id}>{d.hostname??d.ip_address}</option>)}</select></label>{checkError?<p role="alert">{checkError}</p>:checkBusy?<p>Loading...</p>:checks.length?<><HealthSummary checks={checks}/>{table(checks,['status','latency_ms','latency_upper_bound_ms','checked_at','error'])}</>:<p className="empty">{deviceId?'No recorded checks.':'Choose a device to view recorded checks.'}</p>}</section>}</section>
 }
 type MonitoringSettings={enabled:boolean;interval_seconds:number;workers:number;device_failure_threshold:number;service_failure_threshold:number;scheduler_running:boolean;configuration_source:string;network_policy_enabled:boolean;telegram_enabled:boolean};

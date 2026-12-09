@@ -42,6 +42,8 @@ class AgentJobCreateRequest(BaseModel):
     resolve_dns: bool = True
     segment_prefix: int | None = Field(default=24, ge=20, le=30)
     completed_segments: list[str] = Field(default_factory=list, max_length=256)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    execution_timeout: int | None = Field(default=None, ge=5, le=3600)
 
     @field_validator("target_cidr")
     @classmethod
@@ -88,6 +90,10 @@ class DiscoveredHostPayload(BaseModel):
     @classmethod
     def validate_ip(cls, value: str) -> str:
         return str(IPv4Address(value.strip()))
+
+
+class LeaseHeartbeatRequest(BaseModel):
+    lease_token: str | None = Field(default=None, max_length=64)
 
 
 class JobResultsRequest(BaseModel):
@@ -210,6 +216,8 @@ def create_job_endpoint(payload: AgentJobCreateRequest, db: Session = Depends(ge
         resolve_dns=payload.resolve_dns,
         segment_prefix=payload.segment_prefix,
         completed_segments=payload.completed_segments,
+        max_attempts=payload.max_attempts,
+        execution_timeout=payload.execution_timeout,
     )
     db.commit()
     logger.info("event=agent_job_created job_uid=%s agent_id=%s cidr=%s", job.job_uid, agent.id, job.target_cidr)
@@ -277,10 +285,8 @@ def agent_job_progress(
         raise HTTPException(status_code=400, detail="Invalid job UID") from exc
     if job is None or job.agent_id != agent.id:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.status in {"completed", "cancelled"}:
+    if job.status in {"completed", "cancelled", "failed"}:
         return {"status": "ok", "job": repo.serialize_job(job)}
-    if not repo.verify_job_lease(job, payload.lease_token):
-        raise HTTPException(status_code=409, detail="Stale or invalid job lease")
     if not repo.verify_job_lease(job, payload.lease_token):
         raise HTTPException(status_code=409, detail="Stale or invalid job lease")
     repo.update_job_progress(
@@ -293,6 +299,32 @@ def agent_job_progress(
     )
     db.commit()
     return {"cancel_requested": job.cancel_requested, "job": repo.serialize_job(job)}
+
+
+@runtime_router.post("/jobs/{job_uid}/lease-heartbeat")
+def agent_job_lease_heartbeat(
+    job_uid: str,
+    payload: LeaseHeartbeatRequest,
+    agent: NetworkAgent = Depends(require_agent_token),
+    db: Session = Depends(get_db),
+):
+    try:
+        job = repo.get_job_by_uid(db, job_uid)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid job UID") from exc
+    if job is None or job.agent_id != agent.id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status in {"completed", "cancelled", "failed"}:
+        return {"status": "terminal", "cancel_requested": job.cancel_requested, "job": repo.serialize_job(job)}
+    if not repo.verify_job_lease(job, payload.lease_token):
+        raise HTTPException(status_code=409, detail="Stale or invalid job lease")
+    repo.extend_job_lease(db, job)
+    db.commit()
+    return {
+        "status": "ok",
+        "cancel_requested": job.cancel_requested,
+        "lease_expires_at": job.lease_expires_at.isoformat() if job.lease_expires_at else None,
+    }
 
 
 @runtime_router.post("/jobs/{job_uid}/results")
@@ -308,7 +340,7 @@ def agent_job_results(
         raise HTTPException(status_code=400, detail="Invalid job UID") from exc
     if job is None or job.agent_id != agent.id:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.status in {"completed", "cancelled"}:
+    if job.status in {"completed", "cancelled", "failed"}:
         return {"status": "ok", "job": repo.serialize_job(job)}
     if not repo.verify_job_lease(job, payload.lease_token):
         raise HTTPException(status_code=409, detail="Stale or invalid job lease")

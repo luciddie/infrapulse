@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-dev - Phase 1: Reliable Agent Runtime & Integration Engine
+
+- Reliable Agent Job Lifecycle (`agent_jobs` fields `attempt_count`, `max_attempts`, `execution_timeout`, `lease_expires_at`, `last_progress_at`, `next_retry_at`, `failure_reason`, `policy_id`), `/lease-heartbeat` endpoint, exponential retry backoff, terminal `failed` state, and per-job-type timeouts.
+- Automatic Agent Monitoring Scheduler (`monitoring_policies`, `AgentMonitoringScheduler` with PostgreSQL advisory leader lock, maintenance window exclusion, queue backpressure, deduplication, and `GET /api/monitoring-policies/freshness` separating `online`, `offline`, `unknown`, `stale`, `agent_unavailable`, and `monitoring_paused`).
+- Universal Integration SDK (`app/integrations/sdk.py`, `integration_connections`, `integration_collection_runs`, Fernet-encrypted credentials).
+- Obsidian UI: Monitoring Policies & Data Freshness panels, job attempt/timeout/failure columns in Network Agents, and sidebar word-wrap fix.
+- Database migration `e2f3a4b5c6d7` (`down_revision = d1e2f3a4b5c6`).
+
 ## 1.9.1 - Authentication & Session Management
 
 - Web UI authentication and PostgreSQL-backed session management (`users`, `user_sessions`, `auth_audit_logs`) with Argon2id password hashing (`argon2-cffi==25.1.0`).

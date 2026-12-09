@@ -72,7 +72,11 @@ class AgentJob(Base):
             name="ck_agent_job_status",
         ),
         CheckConstraint("workers >= 1 AND workers <= 16", name="ck_agent_job_workers"),
+        CheckConstraint("max_attempts >= 1 AND max_attempts <= 10", name="ck_agent_job_max_attempts"),
+        CheckConstraint("execution_timeout >= 5 AND execution_timeout <= 3600", name="ck_agent_job_timeout"),
         Index("ix_agent_jobs_agent_status_created", "agent_id", "status", "created_at"),
+        Index("ix_agent_jobs_status_lease_expires", "status", "lease_expires_at"),
+        Index("ix_agent_jobs_agent_status_retry", "agent_id", "status", "next_retry_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -90,6 +94,14 @@ class AgentJob(Base):
     segment_prefix: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued")
     lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    execution_timeout: Mapped[int] = mapped_column(Integer, nullable=False, default=45)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    policy_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     progress_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     progress_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
