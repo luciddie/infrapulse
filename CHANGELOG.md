@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.0 - Universal Network Operations, Windows Agent & Hotel Profile
+
+- Native Windows Network Agent (`agent/windows_agent.py`) with automatic physical interface selection, VPN/WSL/Docker adapter exclusion, OS route verification, single-instance lock, `lease_token` fencing, segmented `/24` scanning preserving `/20` boundary hosts, `ping_batch` monitoring priority, and `X-Agent-Token` authentication.
+- Deployment profiles (`generic`, `office`, `hotel`, `datacenter`, `custom`), `BUILD_SHA` and IEEE OUI database status in `/api/system/info`, `/api/system/oui-status`, and Settings UI.
+- Device Intelligence multi-signal classifier (`app/services/device_classifier.py`) supporting 13 categories, OUI vendor enrichment (`POST /api/devices/enrich-vendors`), manual override preservation, and Sber TV evidence evaluation (`Confirmed TV`, `Probable TV`, `Unidentified Device`).
+- Hotel Room Mapping (`app/models/hotel.py`, `app/api/hotel.py`) with CSV import and confirmed MAC-based device binding.
+- Cudy C200P export import (`import-only`), Network Segmentation Audit (`/api/segmentation/audit`), PostgreSQL-backed `integration_snapshots`, Notifications Center, and Obsidian UI pages.
+- Database migrations `a1b2c3d4e5f6`, `b2c3d4e5f6a7`, and `c3d4e5f6a7b8` (`down_revision = f8a9b0c1d2e3`).
+
 ## 1.8.0 - Network Intelligence & Diagnostics
 
 - Authenticated passive diagnostics with bounded recorded health, service, incident and topology evidence (#54).

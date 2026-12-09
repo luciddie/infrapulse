@@ -27,6 +27,37 @@ _VIRTUAL_INFO_KINDS = frozenset({
     "wireguard",
 })
 
+_VIRTUAL_ADAPTER_KEYWORDS = (
+    "happ",
+    "wintun",
+    "wireguard",
+    "openvpn",
+    "tailscale",
+    "zerotier",
+    "anyconnect",
+    "nordlynx",
+    "proton",
+    "vethernet",
+    "wsl",
+    "docker",
+    "hyper-v",
+    "vmware",
+    "virtualbox",
+    "virtual",
+    "loopback",
+    "tunnel",
+    "tap-windows",
+    "-tun",
+)
+
+
+def is_virtual_or_vpn_interface(
+    name: str | None,
+    description: str | None = None,
+) -> bool:
+    combined = f"{name or ''} {description or ''}".lower()
+    return any(keyword in combined for keyword in _VIRTUAL_ADAPTER_KEYWORDS)
+
 
 _MAC_PATTERN = re.compile(
     r"^[0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5}$"
@@ -317,16 +348,130 @@ def _get_windows_interfaces() -> list[dict]:
         interface["netmask"] = str(address.netmask)
 
         interface["mac"] = _normalize_mac(interface.get("mac"))
+        virtual = is_virtual_or_vpn_interface(
+            interface.get("name"),
+            interface.get("description"),
+        )
+        interface["virtual"] = virtual
 
         interface["recommended"] = (
             interface["status"] == "Up"
-            and interface["physical"]
+            and bool(interface.get("physical"))
+            and not virtual
             and not address.ip.is_link_local
             and not address.ip.is_loopback
             and not address.ip.is_unspecified
         )
 
     return interfaces
+
+
+def verify_route_for_cidr(
+    cidr: str,
+    interface_ip: str | None = None,
+) -> dict:
+    """Verify the OS routing path for target CIDR does not traverse a VPN/virtual adapter."""
+    network = ipaddress.IPv4Network(cidr, strict=False)
+    if network.is_loopback:
+        return {
+            "ok": True,
+            "interface_index": None,
+            "interface_alias": "Loopback",
+            "next_hop": "0.0.0.0",
+            "reason": None,
+        }
+
+    probe_ip = str(network.network_address + (1 if network.num_addresses > 2 else 0))
+    if platform.system() != "Windows":
+        return {
+            "ok": True,
+            "interface_index": None,
+            "interface_alias": None,
+            "next_hop": None,
+            "reason": None,
+        }
+
+    script = f"""
+    $ErrorActionPreference = 'Stop'
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $route = Find-NetRoute -RemoteIPAddress '{probe_ip}' | Select-Object -First 1
+    if ($null -eq $route) {{
+        ConvertTo-Json @{{ found = $false }} -Compress
+        return
+    }}
+    $ipObj = $route | Where-Object {{ $_ -is [Microsoft.Management.Infrastructure.CimInstance] -and $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' }} | Select-Object -First 1
+    $routeObj = $route | Where-Object {{ $_ -is [Microsoft.Management.Infrastructure.CimInstance] -and $_.CimClass.CimClassName -eq 'MSFT_NetRoute' }} | Select-Object -First 1
+    if ($null -eq $routeObj) {{ $routeObj = $route }}
+    $ifIndex = $routeObj.InterfaceIndex
+    $adapter = Get-NetAdapter -IncludeHidden | Where-Object {{ $_.InterfaceIndex -eq $ifIndex }} | Select-Object -First 1
+    [PSCustomObject]@{{
+        found = $true
+        interface_index = $ifIndex
+        interface_alias = if ($adapter) {{ $adapter.Name }} else {{ [string]$routeObj.InterfaceAlias }}
+        description = if ($adapter) {{ $adapter.InterfaceDescription }} else {{ '' }}
+        physical = if ($adapter) {{ [bool]$adapter.HardwareInterface }} else {{ $false }}
+        source_ip = if ($ipObj) {{ $ipObj.IPAddress }} else {{ $null }}
+        next_hop = [string]$routeObj.NextHop
+        destination_prefix = [string]$routeObj.DestinationPrefix
+    }} | ConvertTo-Json -Compress
+    """
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            encoding="utf-8",
+            timeout=15,
+            check=True,
+        )
+        info = json.loads(result.stdout)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "interface_index": None,
+            "interface_alias": None,
+            "next_hop": None,
+            "reason": f"Route verification failed: {exc}",
+        }
+
+    if not info.get("found"):
+        return {
+            "ok": False,
+            "interface_index": None,
+            "interface_alias": None,
+            "next_hop": None,
+            "reason": f"No IPv4 route found for {cidr}",
+        }
+
+    alias = info.get("interface_alias")
+    desc = info.get("description")
+    if is_virtual_or_vpn_interface(alias, desc) or not info.get("physical", False):
+        return {
+            "ok": False,
+            "interface_index": info.get("interface_index"),
+            "interface_alias": alias,
+            "next_hop": info.get("next_hop"),
+            "reason": f"Route for {cidr} resolves through virtual/VPN adapter '{alias}'",
+        }
+
+    if interface_ip and info.get("source_ip") and info["source_ip"] != interface_ip:
+        return {
+            "ok": False,
+            "interface_index": info.get("interface_index"),
+            "interface_alias": alias,
+            "next_hop": info.get("next_hop"),
+            "reason": (
+                f"Route for {cidr} uses source IP {info['source_ip']} "
+                f"instead of selected interface {interface_ip}"
+            ),
+        }
+
+    return {
+        "ok": True,
+        "interface_index": info.get("interface_index"),
+        "interface_alias": alias,
+        "next_hop": info.get("next_hop"),
+        "reason": None,
+    }
 
 
 def get_interfaces() -> list[dict]:

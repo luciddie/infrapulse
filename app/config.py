@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     )
 
     environment: Literal["development", "staging", "production"] = "development"
+    deployment_profile: Literal["generic", "office", "hotel", "datacenter", "custom"] = "generic"
+    site_name: str = "Local Infrastructure"
+    build_sha: str = "dev"
     postgres_password: SecretStr
 
     db_host: str = "127.0.0.1"
