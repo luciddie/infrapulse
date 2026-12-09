@@ -39,8 +39,11 @@ function readSavedPage():Page{
 function App(){
  const [page,setPage]=useState<Page>(readSavedPage);
  const [authChecking,setAuthChecking]=useState(true);
+ const [authRevision,setAuthRevision]=useState(0);
+ const [backendUnavailable,setBackendUnavailable]=useState(false);
  const [apiAuthEnabled,setApiAuthEnabled]=useState(false);
  const [needsSetup,setNeedsSetup]=useState(false);
+ const [setupRequiresToken,setSetupRequiresToken]=useState(false);
  const [authUser,setAuthUser]=useState<AuthUser|null>(null);
  const [sessionExpiresAt,setSessionExpiresAt]=useState<string|undefined>(undefined);
  const [sessionRememberMe,setSessionRememberMe]=useState<boolean|undefined>(undefined);
@@ -70,18 +73,22 @@ function App(){
    setAuthNotice('Your session expired or was revoked. Sign in again to continue.');
   });
   const c=new AbortController();
-  fetchAuthStatus(c.signal).then(status=>{
+  setAuthChecking(true);
+  setBackendUnavailable(false);
+  fetchAuthStatus(c.signal).then(result=>{
    if(c.signal.aborted)return;
-   if(status){
-    setApiAuthEnabled(status.api_auth_enabled);
-    setNeedsSetup(status.needs_setup);
-    setAuthUser(status.authenticated?status.user:null);
-    setSessionExpiresAt(status.session_expires_at);
-    setSessionRememberMe(status.remember_me);
+   setBackendUnavailable(result.backendUnavailable);
+   if(result.status){
+    setApiAuthEnabled(result.status.api_auth_enabled);
+    setNeedsSetup(result.status.needs_setup);
+    setSetupRequiresToken(Boolean(result.status.setup_requires_token));
+    setAuthUser(result.status.authenticated?result.status.user:null);
+    setSessionExpiresAt(result.status.session_expires_at);
+    setSessionRememberMe(result.status.remember_me);
    }
   }).finally(()=>{if(!c.signal.aborted)setAuthChecking(false);});
   return()=>c.abort();
- },[]);
+ },[authRevision]);
  async function handleLogout(){
   await logoutSession();
   setAuthUser(null);
@@ -157,8 +164,11 @@ function App(){
  if(authChecking){
   return <div className="auth-screen"><div className="panel auth-card"><p role="status" className="muted">Checking session...</p></div></div>;
  }
+ if(backendUnavailable){
+  return <div className="auth-screen"><div className="panel auth-card"><span className="eyebrow">CONNECTION / UNAVAILABLE</span><h1>Backend unavailable</h1><p className="muted">InfraPulse cannot reach the API server right now. Check that the backend container is running and healthy, then retry.</p><div className="actions"><button type="button" onClick={()=>setAuthRevision(n=>n+1)}><RefreshCw size={16}/>Retry connection</button></div></div></div>;
+ }
  if(apiAuthEnabled&&!authUser&&!key){
-  return <AuthGate needsSetup={needsSetup} notice={authNotice} onAuthenticated={res=>{setNeedsSetup(false);setAuthUser(res.user);setSessionExpiresAt(res.session_expires_at);setSessionRememberMe(res.remember_me);setAuthNotice('');setRevision(n=>n+1);}}/>;
+  return <AuthGate needsSetup={needsSetup} setupRequiresToken={setupRequiresToken} notice={authNotice} onAuthenticated={res=>{setNeedsSetup(false);setSetupRequiresToken(false);setAuthUser(res.user);setSessionExpiresAt(res.session_expires_at);setSessionRememberMe(res.remember_me);setAuthNotice('');setRevision(n=>n+1);}}/>;
  }
  return <div className="shell"><aside><div className="brand"><div className="mark"><Activity size={26}/></div><div><strong>InfraPulse</strong><small>Infrastructure Intelligence</small></div></div><nav aria-label="Main navigation">{([{label:'Overview',Icon:LayoutDashboard},{label:'Operations',Icon:Activity},{label:'Devices',Icon:Server},{label:'Discovery',Icon:Radar},{label:'Network Agents',Icon:Laptop},{label:'Hotel Rooms',Icon:Server},{label:'Switches',Icon:Network},{label:'Access Points',Icon:Radar},{label:'IP Phones',Icon:Server},{label:'Televisions',Icon:Laptop},{label:'Topology',Icon:Network},{label:'Monitoring',Icon:Activity},{label:'Diagnostics',Icon:Radar},{label:'Incidents',Icon:CircleAlert},{label:'Port Incidents',Icon:Shield},{label:'Configuration Backups',Icon:Server},{label:'Configuration Changes',Icon:Clock},{label:'VLAN Intelligence',Icon:Network},{label:'Maintenance',Icon:Clock},{label:'Storage Management',Icon:Database},{label:'History',Icon:Clock},{label:'Events',Icon:Activity},{label:'Assets',Icon:Server},{label:'Conflicts',Icon:CircleAlert},{label:'Reports',Icon:Database},{label:'Integrations',Icon:Network},{label:'Settings',Icon:Settings}] as const).map(({label,Icon})=><button key={label} aria-current={page===label?'page':undefined} className={page===label?'active':''} onClick={()=>open(label)}><Icon size={20}/>{label}</button>)}</nav>{authUser&&<div className="side-user"><div className="side-user-meta"><UserIcon size={18}/><div><strong>{authUser.display_name}</strong><small>@{authUser.username} · {authUser.role}</small></div></div><button type="button" className="side-logout" aria-label="Log out" onClick={()=>void handleLogout()}><LogOut size={16}/></button></div>}<div className="side-status"><i className={data?.ready?'dot good':'dot'}/><div><strong>{data?.ready?'API connected':loading?'Connecting...':'Not connected'}</strong><small>Local infrastructure</small></div></div></aside>
  <main><header><label className="search"><Search size={18}/><input aria-label="Search all devices" maxLength={255} placeholder="Search devices, IP, vendors..." value={query} onChange={e=>{setQuery(e.target.value);setInventoryPage(0);setSelected(null);setPage('Devices')}}/></label><button className="icon-btn" aria-label="Refresh data" onClick={()=>{setInventoryPage(0);setRevision(n=>n+1)}}><RefreshCw size={18}/></button><button className="avatar" aria-label="Connection settings" onClick={()=>open('Settings')}><Shield size={18}/></button></header>

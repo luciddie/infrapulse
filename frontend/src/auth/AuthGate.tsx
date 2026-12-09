@@ -4,6 +4,7 @@ import { AuthUser, loginWithPassword, setupInitialAdmin } from './api';
 
 type AuthGateProps = {
   needsSetup: boolean;
+  setupRequiresToken?: boolean;
   notice?: string;
   onAuthenticated: (payload: {
     user: AuthUser;
@@ -13,9 +14,10 @@ type AuthGateProps = {
   }) => void;
 };
 
-export function AuthGate({ needsSetup, notice, onAuthenticated }: AuthGateProps) {
+export function AuthGate({ needsSetup, setupRequiresToken, notice, onAuthenticated }: AuthGateProps) {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
@@ -38,6 +40,7 @@ export function AuthGate({ needsSetup, notice, onAuthenticated }: AuthGateProps)
           username: username.trim(),
           password,
           display_name: displayName.trim() || undefined,
+          setup_token: setupToken.trim() || undefined,
         });
         onAuthenticated({ ...res, remember_me: false });
       } catch (err) {
@@ -141,6 +144,21 @@ export function AuthGate({ needsSetup, notice, onAuthenticated }: AuthGateProps)
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
+
+          {needsSetup && setupRequiresToken && (
+            <label>
+              Bootstrap setup token or API key
+              <input
+                name="setup_token"
+                type="password"
+                autoComplete="off"
+                required
+                placeholder="Paste AUTH_BOOTSTRAP_TOKEN or API_KEY"
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+              />
+            </label>
+          )}
 
           {needsSetup && (
             <>

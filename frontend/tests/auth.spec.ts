@@ -16,6 +16,7 @@ test('initial admin setup, session persistence, page preservation, and account s
         json: {
           api_auth_enabled: true,
           needs_setup: needsSetup,
+          setup_requires_token: needsSetup,
           authenticated,
           user: authenticated
             ? {
@@ -151,6 +152,7 @@ test('initial admin setup, session persistence, page preservation, and account s
 
   await page.getByLabel('Username').fill('admin');
   await page.getByLabel('Display name (optional)').fill('Ops Admin');
+  await page.getByLabel('Bootstrap setup token or API key').fill('bootstrap-token-1234567890');
   await page.getByLabel('Password', { exact: true }).fill('StrongPassword123!');
   await page.getByLabel('Confirm password').fill('StrongPassword123!');
   await page.getByRole('button', { name: 'Create administrator' }).click();
@@ -178,5 +180,30 @@ test('initial admin setup, session persistence, page preservation, and account s
 
   // Logout returns to Login screen
   await page.getByRole('button', { name: 'Log out' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Sign in to InfraPulse' })).toBeVisible();
+});
+
+test('shows backend unavailable screen with retry when API returns 503', async ({ page }) => {
+  let down = true;
+  await page.route('**/api/auth/status', async (route) => {
+    if (down) {
+      return route.fulfill({ status: 503, json: { detail: 'Service unavailable' } });
+    }
+    return route.fulfill({
+      json: {
+        api_auth_enabled: true,
+        needs_setup: false,
+        setup_requires_token: false,
+        authenticated: false,
+        user: null,
+        csrf_token: 'csrf-123',
+      },
+    });
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Backend unavailable' })).toBeVisible();
+  down = false;
+  await page.getByRole('button', { name: 'Retry connection' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in to InfraPulse' })).toBeVisible();
 });

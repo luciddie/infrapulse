@@ -9,11 +9,17 @@ export type AuthUser = {
 export type AuthStatus = {
   api_auth_enabled: boolean;
   needs_setup: boolean;
+  setup_requires_token?: boolean;
   authenticated: boolean;
   user: AuthUser | null;
   csrf_token: string | null;
   session_expires_at?: string;
   remember_me?: boolean;
+};
+
+export type AuthStatusResult = {
+  status: AuthStatus | null;
+  backendUnavailable: boolean;
 };
 
 export type SessionInfo = {
@@ -89,28 +95,40 @@ async function parseError(response: Response, fallback: string): Promise<string>
   return `${fallback} (${response.status})`;
 }
 
-export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus | null> {
+export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatusResult> {
   try {
     const response = await fetch('/api/auth/status', {
       signal: signal ?? AbortSignal.timeout(10000),
       cache: 'no-store',
       credentials: 'same-origin',
     });
-    if (!response.ok) return null;
+    if (response.status >= 500) {
+      return { status: null, backendUnavailable: true };
+    }
+    if (!response.ok) return { status: null, backendUnavailable: false };
     const data = (await response.json()) as Partial<AuthStatus>;
-    if (typeof data.api_auth_enabled !== 'boolean') return null;
+    if (typeof data.api_auth_enabled !== 'boolean') {
+      return { status: null, backendUnavailable: false };
+    }
     setCsrfToken(data.csrf_token ?? null);
     return {
-      api_auth_enabled: data.api_auth_enabled,
-      needs_setup: Boolean(data.needs_setup),
-      authenticated: Boolean(data.authenticated),
-      user: data.user ?? null,
-      csrf_token: data.csrf_token ?? null,
-      session_expires_at: data.session_expires_at,
-      remember_me: data.remember_me,
+      status: {
+        api_auth_enabled: data.api_auth_enabled,
+        needs_setup: Boolean(data.needs_setup),
+        setup_requires_token: Boolean(data.setup_requires_token),
+        authenticated: Boolean(data.authenticated),
+        user: data.user ?? null,
+        csrf_token: data.csrf_token ?? null,
+        session_expires_at: data.session_expires_at,
+        remember_me: data.remember_me,
+      },
+      backendUnavailable: false,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { status: null, backendUnavailable: false };
+    }
+    return { status: null, backendUnavailable: true };
   }
 }
 
@@ -118,6 +136,7 @@ export async function setupInitialAdmin(payload: {
   username: string;
   password: string;
   display_name?: string;
+  setup_token?: string;
 }): Promise<{ user: AuthUser; csrf_token: string; session_expires_at: string }> {
   const response = await fetch('/api/auth/setup', {
     method: 'POST',
@@ -155,11 +174,20 @@ export async function loginWithPassword(payload: {
 
 export async function logoutSession(): Promise<void> {
   const csrf = readCsrfCookie();
-  await fetch('/api/auth/logout', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: csrf ? { 'X-CSRF-Token': csrf } : {},
-  }).catch(() => undefined);
+  try {
+    const res = await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { csrf_token?: string };
+      setCsrfToken(data.csrf_token ?? null);
+      return;
+    }
+  } catch {
+    // ignore network error on logout
+  }
   setCsrfToken(null);
 }
 

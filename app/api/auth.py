@@ -1,9 +1,11 @@
 """Web UI authentication, initial admin setup, and session management API."""
 from datetime import datetime, timezone
+import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Security
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -19,6 +21,7 @@ class SetupRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     password: str = Field(..., min_length=10, max_length=128)
     display_name: str | None = Field(default=None, max_length=120)
+    setup_token: str | None = Field(default=None, max_length=256)
 
 
 class LoginRequest(BaseModel):
@@ -112,22 +115,36 @@ def _require_session(
 
 
 @router.get("/status")
-def auth_status(request: Request, db: Session = Depends(get_db)):
+def auth_status(request: Request, response: Response, db: Session = Depends(get_db)):
     needs_setup = auth_service.user_count(db) == 0
+    setup_requires_token = bool(
+        needs_setup and (settings.api_auth_enabled or settings.auth_bootstrap_token)
+    )
     raw_token = request.cookies.get(settings.session_cookie_name)
     resolved = auth_service.resolve_session_from_token(db, raw_token, touch=False)
     if resolved is None:
+        pre_csrf = request.cookies.get(settings.csrf_cookie_name) or secrets.token_urlsafe(24)
+        response.set_cookie(
+            key=settings.csrf_cookie_name,
+            value=pre_csrf,
+            httponly=False,
+            samesite="lax",
+            secure=auth_service.is_https_request(request),
+            path="/",
+        )
         return {
             "api_auth_enabled": settings.api_auth_enabled,
             "needs_setup": needs_setup,
+            "setup_requires_token": setup_requires_token,
             "authenticated": False,
             "user": None,
-            "csrf_token": None,
+            "csrf_token": pre_csrf,
         }
     user, session = resolved
     return {
         "api_auth_enabled": settings.api_auth_enabled,
         "needs_setup": False,
+        "setup_requires_token": False,
         "authenticated": True,
         "user": _serialize_user(user),
         "csrf_token": session.csrf_token,
@@ -141,6 +158,7 @@ def setup_initial_admin(
     payload: SetupRequest,
     request: Request,
     response: Response,
+    key: str | None = Security(key_header),
     db: Session = Depends(get_db),
 ):
     ip = auth_service.get_client_ip(request)
@@ -155,6 +173,15 @@ def setup_initial_admin(
             detail="Too many setup attempts",
             headers={"Retry-After": str(retry_after)},
         )
+    if not is_valid_api_key(key) and not auth_service.verify_pre_auth_csrf(request):
+        raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+    if not auth_service.verify_setup_authorization(payload.setup_token, key):
+        raise HTTPException(
+            status_code=403,
+            detail="Initial setup requires a valid bootstrap token or API key",
+        )
+
+    auth_service.acquire_setup_lock(db)
     if auth_service.user_count(db) > 0:
         raise HTTPException(status_code=409, detail="Initial administrator setup already completed")
 
@@ -168,17 +195,21 @@ def setup_initial_admin(
             ip_address=ip,
             user_agent=ua,
         )
+        session, raw_token = auth_service.create_session(
+            db,
+            user=user,
+            remember_me=False,
+            ip_address=ip,
+            user_agent=ua,
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Initial administrator setup already completed") from None
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    session, raw_token = auth_service.create_session(
-        db,
-        user=user,
-        remember_me=False,
-        ip_address=ip,
-        user_agent=ua,
-    )
-    db.commit()
     _set_auth_cookies(
         response,
         request,
@@ -198,11 +229,15 @@ def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
+    key: str | None = Security(key_header),
     db: Session = Depends(get_db),
 ):
     ip = auth_service.get_client_ip(request)
     ua = auth_service.get_user_agent(request)
     clean_username = payload.username.strip().lower()
+
+    if not is_valid_api_key(key) and not auth_service.verify_pre_auth_csrf(request):
+        raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
 
     allowed_ip, retry_ip = login_rate_limiter.check(
         f"login-ip:{ip}",
@@ -233,6 +268,10 @@ def login(
         db.commit()
         status_code = 423 if err and "locked" in err.lower() else 401
         raise HTTPException(status_code=status_code, detail=err or "Invalid username or password")
+
+    # Prevent session fixation by revoking any previous session cookie on login
+    auth_service.revoke_session_token(db, request.cookies.get(settings.session_cookie_name))
+    auth_service.cleanup_expired_sessions(db)
 
     session, raw_token = auth_service.create_session(
         db,
@@ -292,7 +331,16 @@ def logout(
         )
         db.commit()
     _clear_auth_cookies(response, request)
-    return {"status": "logged_out"}
+    next_csrf = secrets.token_urlsafe(24)
+    response.set_cookie(
+        key=settings.csrf_cookie_name,
+        value=next_csrf,
+        httponly=False,
+        samesite="lax",
+        secure=auth_service.is_https_request(request),
+        path="/",
+    )
+    return {"status": "logged_out", "csrf_token": next_csrf}
 
 
 @router.get("/me")

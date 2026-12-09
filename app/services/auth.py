@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
+from ipaddress import ip_address, ip_network
 import re
 import secrets
 from uuid import UUID
@@ -9,7 +10,7 @@ from uuid import UUID
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Request
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -60,11 +61,87 @@ def get_user_agent(request: Request) -> str | None:
     return ua[:512] if ua else None
 
 
+def is_trusted_proxy(client_host: str | None) -> bool:
+    if not client_host or not settings.trusted_proxies.strip():
+        return False
+    try:
+        addr = ip_address(client_host)
+    except ValueError:
+        return False
+    for item in settings.trusted_proxies.split(","):
+        raw = item.strip()
+        if not raw:
+            continue
+        try:
+            if addr in ip_network(raw, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def is_https_request(request: Request) -> bool:
     if settings.session_cookie_secure is not None:
         return settings.session_cookie_secure
-    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-    return proto == "https" or request.url.scheme == "https"
+    if request.url.scheme == "https":
+        return True
+    client_host = request.client.host if request.client else None
+    if is_trusted_proxy(client_host):
+        proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        return proto == "https"
+    return False
+
+
+def verify_pre_auth_csrf(request: Request) -> bool:
+    cookie_token = request.cookies.get(settings.csrf_cookie_name)
+    header_token = request.headers.get("X-CSRF-Token")
+    if not cookie_token or not header_token:
+        return False
+    return hmac.compare_digest(cookie_token.encode("utf-8"), header_token.encode("utf-8"))
+
+
+def verify_setup_authorization(setup_token: str | None, api_key_header: str | None) -> bool:
+    from app.security import is_valid_api_key
+
+    if is_valid_api_key(api_key_header) or is_valid_api_key(setup_token):
+        return True
+    bootstrap = settings.auth_bootstrap_token.get_secret_value() if settings.auth_bootstrap_token else ""
+    if bootstrap and setup_token and hmac.compare_digest(setup_token.encode("utf-8"), bootstrap.encode("utf-8")):
+        return True
+    if settings.api_auth_enabled or bootstrap:
+        return False
+    return True
+
+
+def acquire_setup_lock(db: Session) -> None:
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(918273645)"))
+
+
+def cleanup_expired_sessions(db: Session) -> int:
+    now = datetime.now(timezone.utc)
+    revoked_cutoff = now - timedelta(days=7)
+    deleted = (
+        db.query(UserSession)
+        .filter(
+            (UserSession.expires_at < now)
+            | ((UserSession.revoked_at.is_not(None)) & (UserSession.revoked_at < revoked_cutoff))
+        )
+        .delete(synchronize_session=False)
+    )
+    return int(deleted or 0)
+
+
+def revoke_session_token(db: Session, raw_token: str | None) -> None:
+    if not raw_token:
+        return
+    token_hash = hash_session_token(raw_token)
+    now = datetime.now(timezone.utc)
+    (
+        db.query(UserSession)
+        .filter(UserSession.token_hash == token_hash, UserSession.revoked_at.is_(None))
+        .update({"revoked_at": now}, synchronize_session=False)
+    )
 
 
 def record_auth_audit(

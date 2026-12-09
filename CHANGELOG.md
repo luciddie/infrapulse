@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.1 - Authentication & Session Management
+
+- Web UI authentication and PostgreSQL-backed session management (`users`, `user_sessions`, `auth_audit_logs`) with Argon2id password hashing (`argon2-cffi==25.1.0`).
+- Atomic initial administrator setup (`POST /api/auth/setup`) requiring `AUTH_BOOTSTRAP_TOKEN` or `X-API-Key` when authentication is enabled, with no hardcoded default password.
+- `HttpOnly`, `SameSite=Lax` session cookies (auto-`Secure` behind configured `TRUSTED_PROXIES` or direct HTTPS), `X-CSRF-Token` protection on mutating endpoints including `login`, `logout`, and `setup`, and session rotation on login to prevent session fixation.
+- Standard 24-hour sessions and 30-day `Remember me` sessions surviving Backend and Docker restarts, plus active session listing/revocation, password change (revoking other sessions), login rate limiting, account lockout, and audit logging.
+- Obsidian UI Initial Setup, Login, sidebar user/logout controls, `Settings -> Account & Security`, preserved active route across session expiration, and backend-unavailable error handling.
+- Local administrator recovery CLI (`python -m app.cli.recover_admin`) for password reset, account unlock, and expired session cleanup.
+- Full backward compatibility preserved for `X-API-Key`, `X-Agent-Token`, Network Allowlist, and `API_AUTH_ENABLED=true`.
+- Database migration `d1e2f3a4b5c6` (`down_revision = c3d4e5f6a7b8`).
+
 ## 1.9.0 - Universal Network Operations, Windows Agent & Hotel Profile
 
 - Native Windows Network Agent (`agent/windows_agent.py`) with automatic physical interface selection, VPN/WSL/Docker adapter exclusion, OS route verification, single-instance lock, `lease_token` fencing, segmented `/24` scanning preserving `/20` boundary hosts, `ping_batch` monitoring priority, and `X-Agent-Token` authentication.
