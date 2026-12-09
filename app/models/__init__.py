@@ -32,3 +32,4 @@ from app.models.retention import RetentionRun
 from app.models.diagnostic_run import DiagnosticRun
 from app.models.network_agent import NetworkAgent, AgentJob, IntegrationSnapshot
 from app.models.hotel import HotelRoom, HotelRoomAssignment
+from app.models.auth import User, UserSession, AuthAuditLog

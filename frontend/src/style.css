@@ -47,7 +47,7 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 .device-audit .actions{display:flex;flex-wrap:wrap;gap:8px}
 
 /* Keep every navigation entry reachable on shorter desktop viewports. */
-@media(min-width:651px){aside .brand,aside .side-status{flex-shrink:0}aside nav{min-height:0;overflow-y:auto;overflow-x:hidden;flex:0 1 auto;padding:2px 3px 4px;scroll-padding-block:4px}aside nav button{min-width:0;overflow-wrap:anywhere}aside nav button svg{flex-shrink:0}}
+@media(min-width:651px){aside .brand,aside .side-status,aside .side-user{flex-shrink:0}aside nav{min-height:0;overflow-y:auto;overflow-x:hidden;flex:0 1 auto;padding:2px 3px 4px;scroll-padding-block:4px}aside nav button{min-width:0;overflow-wrap:break-word;word-break:normal;text-align:left}aside nav button svg{flex-shrink:0}}
 
 /* VLAN evidence cells retain explicit state and stay readable on narrow screens. */
 .vlan-workspace .inventory-tools input{width:100%;min-width:0;background:#1c1c20;border:1px solid #ffffff22;border-radius:10px;padding:10px;color:inherit;font:inherit;box-sizing:border-box}
@@ -58,3 +58,32 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 
 /* Read-only storage management; large relation tables scroll locally. */
 .storage-workspace{min-width:0}.storage-table-scroll{overflow-x:auto;margin-top:12px;max-width:100%}.storage-table-scroll table{border-collapse:collapse;width:100%;min-width:580px;font-size:13px;text-align:left}.storage-table-scroll th,.storage-table-scroll td{padding:10px 12px;border-bottom:1px solid #ffffff12;vertical-align:middle}.storage-table-scroll thead th{color:#a1a1aa;font-size:11px;font-weight:600;white-space:nowrap}.storage-table-scroll tbody th{font-weight:500;min-width:145px;overflow-wrap:anywhere}.storage-table-scroll td{font-variant-numeric:tabular-nums}.storage-bar{height:4px;background:#ffffff12;border-radius:4px;margin-top:8px;overflow:hidden}.storage-bar span{display:block;height:100%;background:#a78bfa;border-radius:4px}.storage-workspace .workspace-table>p{margin:8px 0;overflow-wrap:anywhere}.storage-workspace button:not(.icon-btn){padding:9px 12px;border:1px solid #ffffff22;border-radius:8px;background:#1c1c20}.storage-workspace .inventory-tools{flex-wrap:wrap;align-items:end;gap:12px}.storage-workspace .inventory-tools label{min-width:0;max-width:100%}.storage-workspace .audit-entry small{overflow-wrap:anywhere}.storage-workspace .pagination{flex-wrap:wrap;gap:8px}
+
+
+/* Authentication & Account Security */
+.auth-screen{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 85% -10%,#78859d40,transparent 42%),radial-gradient(ellipse at 15% 110%,#2d3d3435,transparent 45%),#09090b}
+.auth-card{width:min(460px,100%);padding:30px}
+.auth-brand{display:flex;gap:12px;align-items:center;margin-bottom:24px}
+.auth-brand strong{font-size:21px;letter-spacing:-.6px}
+.auth-card h1{font-size:28px;letter-spacing:-1px;margin-bottom:10px}
+.auth-form{display:grid;gap:14px;margin-top:20px}
+.auth-form label{display:flex;flex-direction:column;gap:7px;font-size:13px;color:#d4d4d8}
+.auth-form input:not([type=checkbox]){background:#09090b;border:1px solid #ffffff22;padding:12px;border-radius:10px;color:inherit}
+.auth-form .consent{flex-direction:row;align-items:center;gap:10px;margin:4px 0}
+.auth-form .consent input{width:16px;height:16px;margin:0;accent-color:#8dd47e}
+.auth-submit{margin-top:6px;padding:12px 16px;background:#ffffff18;border:1px solid #ffffff24;font-weight:600}
+.auth-submit:hover{background:#ffffff24}
+.auth-notice{display:flex;gap:10px;align-items:center;color:#fcd34d;background:#3a2f16;border-radius:12px;padding:12px;margin-top:16px;font-size:13px}
+.auth-success{color:#8dd47e;background:#1d2e22;border-radius:12px;padding:11px 13px;margin-top:12px;font-size:13px}
+.auth-subform{margin-top:22px;padding-top:18px;border-top:1px solid #ffffff12;display:grid;gap:12px}
+.auth-subform h3{margin:0;font-size:15px}
+.account-security-grid{display:grid;gap:16px;margin-bottom:16px}
+.session-list{display:grid;gap:10px;margin-top:14px}
+.session-row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0}
+.session-row strong{display:block;font-size:13px}
+.session-row small{margin-top:4px}
+.side-user{margin-top:10px;background:#ffffff08;padding:12px 14px;border:1px solid #ffffff08;border-radius:16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.side-user-meta{display:flex;align-items:center;gap:10px;min-width:0}
+.side-user-meta strong,.side-user-meta small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-user-meta strong{display:block;font-size:13px}
+.side-logout{padding:8px 10px;border-radius:10px;font-size:12px;flex-shrink:0}

@@ -7,13 +7,16 @@ import threading
 import time
 from ipaddress import IPv4Network
 
-from fastapi import HTTPException, Security
+from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.database import get_db
 
 logger = logging.getLogger("infrapulse.security")
 key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+_SAFE_HTTP_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 class RateLimiter:
@@ -59,15 +62,43 @@ class RateLimiter:
 
 
 rate_limiter = RateLimiter()
+login_rate_limiter = RateLimiter()
 
 
-def require_api_key(key: str | None = Security(key_header)) -> None:
+def is_valid_api_key(key: str | None) -> bool:
+    expected = settings.api_key.get_secret_value() if settings.api_key else ""
+    return bool(
+        expected
+        and key
+        and hmac.compare_digest(key.encode("utf-8"), expected.encode("utf-8"))
+    )
+
+
+def require_api_key(
+    request: Request,
+    key: str | None = Security(key_header),
+    db: Session = Depends(get_db),
+) -> None:
     if not settings.api_auth_enabled:
         return
-    expected = settings.api_key.get_secret_value() if settings.api_key else ""
-    if not expected or not key or not hmac.compare_digest(key.encode("utf-8"), expected.encode("utf-8")):
-        logger.warning("event=api_auth_denied")
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    if is_valid_api_key(key):
+        return
+
+    from app.services.auth import resolve_session_from_token, verify_csrf
+
+    raw_session_token = request.cookies.get(settings.session_cookie_name)
+    resolved = resolve_session_from_token(db, raw_session_token)
+    if resolved is not None:
+        _user, session = resolved
+        if request.method not in _SAFE_HTTP_METHODS:
+            csrf_header = request.headers.get("X-CSRF-Token")
+            if not verify_csrf(session, csrf_header):
+                logger.warning("event=csrf_validation_failed path=%s", request.url.path)
+                raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+        return
+
+    logger.warning("event=api_auth_denied")
+    raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
 class NetworkPolicyError(ValueError):

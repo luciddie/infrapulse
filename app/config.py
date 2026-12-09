@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     rate_limit_requests: int = Field(default=120, ge=1, le=10000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
 
+    session_cookie_name: str = "infrapulse_session"
+    csrf_cookie_name: str = "infrapulse_csrf"
+    session_ttl_hours: int = Field(default=24, ge=1, le=168)
+    session_remember_days: int = Field(default=30, ge=1, le=90)
+    session_cookie_secure: bool | None = None
+    auth_login_rate_limit_requests: int = Field(default=10, ge=1, le=200)
+    auth_login_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    auth_lockout_threshold: int = Field(default=5, ge=3, le=50)
+    auth_lockout_minutes: int = Field(default=15, ge=1, le=1440)
+
     @model_validator(mode="after")
     def validate_security(self):
         load_retention_policy(self.retention_policy_json.get_secret_value(),
