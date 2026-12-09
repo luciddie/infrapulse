@@ -441,6 +441,8 @@ export function CategoryFleetPage({
 export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revision: number }) {
   const [statusData, setStatusData] = useState<Record<string, unknown> | null>(null);
   const [chains, setChains] = useState<Array<Record<string, unknown>>>([]);
+  const [findings, setFindings] = useState<Array<Record<string, unknown>>>([]);
+  const [cudyJson, setCudyJson] = useState('');
   const [channels, setChannels] = useState<Array<Record<string, unknown>>>([]);
   const [history, setHistory] = useState<Array<Record<string, unknown>>>([]);
   const [probeHost, setProbeHost] = useState('192.168.1.1');
@@ -454,13 +456,15 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
     Promise.all([
       fetch('/api/integrations/status', { headers, signal: c.signal }).then((r) => r.json()),
       fetch('/api/topology/chains', { headers, signal: c.signal }).then((r) => r.json()),
+      fetch('/api/segmentation/findings', { headers, signal: c.signal }).then((r) => r.json()),
       fetch('/api/notifications/channels', { headers, signal: c.signal }).then((r) => r.json()),
       fetch('/api/notifications/history?limit=20', { headers, signal: c.signal }).then((r) => r.json()),
     ])
-      .then(([st, chs, ch, hi]) => {
+      .then(([st, chs, seg, ch, hi]) => {
         if (!c.signal.aborted) {
           setStatusData(st);
           setChains(chs.chains ?? []);
+          setFindings(seg.findings ?? []);
           setChannels(ch.channels ?? []);
           setHistory(hi.notifications ?? []);
         }
@@ -470,6 +474,46 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
       });
     return () => c.abort();
   }, [apiKey, revision, localRev]);
+
+  async function importCudyJson(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg('');
+    setErr('');
+    try {
+      const parsed = JSON.parse(cudyJson);
+      const aps = Array.isArray(parsed) ? parsed : parsed.aps;
+      if (!Array.isArray(aps)) throw new Error('Expected JSON array or {"aps": [...]}');
+      const resp = await fetch('/api/integrations/cudy/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+        },
+        body: JSON.stringify({ aps }),
+      });
+      if (!resp.ok) throw new Error(`Cudy import failed (${resp.status})`);
+      const d = await resp.json();
+      setMsg(`Imported ${d.imported_aps} Cudy APs (${d.matched_devices} matched by MAC).`);
+      setCudyJson('');
+      setLocalRev((n) => n + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Cudy import failed');
+    }
+  }
+
+  async function resolveFinding(findingId: string) {
+    setErr('');
+    try {
+      const resp = await fetch(`/api/segmentation/findings/${encodeURIComponent(findingId)}/resolve`, {
+        method: 'POST',
+        headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      });
+      if (!resp.ok) throw new Error(`Resolve failed (${resp.status})`);
+      setLocalRev((n) => n + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Resolve failed');
+    }
+  }
 
   async function testReadOnlyScope(e: React.FormEvent) {
     e.preventDefault();
@@ -570,6 +614,51 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
                       <td>{String(ch.source ?? '-')}</td>
                       <td>{String(ch.confidence ?? '-')}</td>
                       <td>{String(ch.verification_status ?? '-')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <h3>Cudy C200P Export Import (JSON)</h3>
+          <form onSubmit={importCudyJson}>
+            <textarea
+              rows={3}
+              value={cudyJson}
+              onChange={(e) => setCudyJson(e.target.value)}
+              placeholder='[{"mac":"AA:BB:CC:DD:EE:10","name":"AP-1","model":"AP1300","ssids":["Guest"],"vlan_id":20}]'
+            />
+            <button type="submit" disabled={!cudyJson.trim()}>Import Cudy Export</button>
+          </form>
+          <h3>Network Segmentation Findings ({findings.length})</h3>
+          {findings.length === 0 ? (
+            <p className="empty">No segmentation findings recorded.</p>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Severity</th>
+                    <th>Type</th>
+                    <th>Summary</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {findings.map((f) => (
+                    <tr key={String(f.id)}>
+                      <td>{String(f.severity ?? '-')}</td>
+                      <td>{String(f.finding_type ?? '-')}</td>
+                      <td>{String(f.summary ?? '-')}</td>
+                      <td>{String(f.resolution_status ?? '-')}</td>
+                      <td>
+                        {f.resolution_status !== 'resolved' && (
+                          <button type="button" onClick={() => void resolveFinding(String(f.id))}>
+                            Resolve
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

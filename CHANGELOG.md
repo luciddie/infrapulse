@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.0 - Cosmos Stay Hotel Infrastructure Deployment
+## 1.9.0-rc.1 - Release Candidate (Universal Profiles, Agents & Hotel Mapping)
 
 - Native Windows Network Agent (`agent/windows_agent.py`) with automatic physical interface selection, VPN/WSL/Docker adapter exclusion, OS route verification, segmented `/24` scanning preserving `/20` boundary hosts, real-time progress, cancellation, and `X-Agent-Token` authentication.
 - Device Intelligence multi-signal classifier (`app/services/device_classifier.py`) supporting all 13 hotel/infrastructure categories, confidence & source tracking, manual override preservation, and strict prohibition against guessing models from MAC OUI alone.

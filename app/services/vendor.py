@@ -1,4 +1,6 @@
 ﻿import csv
+from datetime import datetime, timezone
+import hashlib
 import re
 
 from pathlib import Path
@@ -46,3 +48,27 @@ def get_vendor(mac: str | None) -> str | None:
         return None
 
     return load_oui_database().get(normalized[:6])
+
+
+def get_oui_status() -> dict:
+    """Return IEEE OUI database presence, record count, timestamp, and integrity hash."""
+    if not OUI_FILE.exists():
+        return {
+            "available": False,
+            "path": str(OUI_FILE),
+            "record_count": 0,
+            "updated_at": None,
+            "sha256": None,
+            "error": "IEEE OUI database file data/oui.csv is missing. Download IEEE oui.csv into data/oui.csv.",
+        }
+    db = load_oui_database()
+    stat = OUI_FILE.stat()
+    digest = hashlib.sha256(OUI_FILE.read_bytes()).hexdigest()
+    return {
+        "available": len(db) > 0,
+        "path": str(OUI_FILE),
+        "record_count": len(db),
+        "updated_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+        "sha256": digest,
+        "error": None if db else "IEEE OUI database file is empty or unreadable.",
+    }

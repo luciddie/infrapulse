@@ -14,12 +14,16 @@ from app.models.network_agent import NetworkAgent
 from app.models.topology import NeighborObservation
 from app.security import NetworkPolicyError, enforce_network_policy
 import json
+from app import __version__
 from app.config import settings
+from app.services.cudy import cudy_store, ingest_cudy_export
 from app.services.notifications_center import (
     SUPPORTED_CHANNELS,
     SUPPORTED_EVENT_TYPES,
     notification_center,
 )
+from app.services.segmentation_audit import evaluate_segmentation, segmentation_store
+from app.services.vendor import get_oui_status
 
 router = APIRouter(prefix="/api", tags=["Integrations & Notifications"])
 
@@ -93,6 +97,8 @@ def integrations_status(db: Session = Depends(get_db)):
     return {
         "mikrotik": {
             "mode": "read_only",
+            "transport": "ssh_or_export",
+            "connection_status": "configured" if routeros_profiles else "unconfigured",
             "profiles_configured": len(routeros_profiles),
             "detected_routers": [
                 {"id": r.id, "ip_address": r.ip_address, "hostname": r.hostname, "status": r.status}
@@ -101,6 +107,8 @@ def integrations_status(db: Session = Depends(get_db)):
         },
         "origo": {
             "mode": "read_only_probe_required",
+            "transport": "ssh_http_or_export",
+            "connection_status": "unconfigured",
             "detected_switches": [
                 {
                     "id": s.id,
@@ -112,7 +120,81 @@ def integrations_status(db: Session = Depends(get_db)):
                 for s in switches
             ],
         },
+        "cudy": cudy_store.status(),
     }
+
+
+@router.get("/system/oui-status")
+def system_oui_status():
+    return get_oui_status()
+
+
+@router.get("/system/info")
+def system_info():
+    return {
+        "name": "InfraPulse",
+        "version": __version__,
+        "build_sha": settings.build_sha,
+        "deployment_profile": settings.deployment_profile,
+        "site_name": settings.site_name,
+        "oui": get_oui_status(),
+    }
+
+
+class CudyImportRequest(BaseModel):
+    aps: list[dict] = Field(default_factory=list, max_length=1000)
+
+
+@router.get("/integrations/cudy/status")
+def cudy_status():
+    return cudy_store.status()
+
+
+@router.post("/integrations/cudy/import")
+def cudy_import(payload: CudyImportRequest, db: Session = Depends(get_db)):
+    summary = ingest_cudy_export(db, payload.aps)
+    db.commit()
+    return summary
+
+
+class SegmentationAuditRequest(BaseModel):
+    expected_vlans: list[dict] = Field(default_factory=list)
+    configured_vlans: list[int] = Field(default_factory=list)
+    observed_vlans: list[int] = Field(default_factory=list)
+    dhcp_networks: list[dict] = Field(default_factory=list)
+    hotspot_hosts: list[dict] = Field(default_factory=list)
+    management_cidr: str | None = None
+    expected_ssids: dict[str, int] | None = None
+    observed_aps: list[dict] | None = None
+
+
+@router.post("/segmentation/audit")
+def run_segmentation_audit(payload: SegmentationAuditRequest):
+    findings = evaluate_segmentation(
+        expected_vlans=payload.expected_vlans,
+        configured_vlans=payload.configured_vlans,
+        observed_vlans=payload.observed_vlans,
+        dhcp_networks=payload.dhcp_networks,
+        hotspot_hosts=payload.hotspot_hosts,
+        management_cidr=payload.management_cidr,
+        expected_ssids=payload.expected_ssids,
+        observed_aps=payload.observed_aps,
+    )
+    return {"total": len(findings), "findings": findings}
+
+
+@router.get("/segmentation/findings")
+def list_segmentation_findings():
+    findings = segmentation_store.list_findings()
+    return {"total": len(findings), "findings": findings}
+
+
+@router.post("/segmentation/findings/{finding_id}/resolve")
+def resolve_segmentation_finding(finding_id: str):
+    item = segmentation_store.resolve_finding(finding_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return {"finding": item}
 
 
 @router.post("/integrations/probe-readonly")
@@ -129,6 +211,7 @@ def verify_readonly_scope(payload: ProbeTargetRequest):
     }
 
 
+@router.get("/reports/summary")
 @router.get("/reports/hotel-summary")
 def hotel_summary_report(db: Session = Depends(get_db)):
     total_devices = db.scalar(select(func.count()).select_from(Device)) or 0
@@ -148,7 +231,9 @@ def hotel_summary_report(db: Session = Depends(get_db)):
     categories = {cat or "Unclassified": count for cat, count in category_rows}
 
     return {
-        "hotel": "Cosmos Stay",
+        "site": settings.site_name,
+        "deployment_profile": settings.deployment_profile,
+        "hotel": settings.site_name,
         "total_devices": total_devices,
         "online_devices": online_devices,
         "open_incidents": open_incidents,

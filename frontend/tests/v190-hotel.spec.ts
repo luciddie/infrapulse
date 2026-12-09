@@ -93,6 +93,34 @@ test('v1.9.0 hotel pages render real API structures cleanly', async ({ page }) =
     if (url.includes('/api/topology/chains')) {
       return route.fulfill({ json: { total: 0, chains: [] } });
     }
+    if (url.includes('/api/segmentation/findings')) {
+      return route.fulfill({
+        json: {
+          total: 1,
+          findings: [
+            {
+              id: 'seg-1',
+              severity: 'high',
+              finding_type: 'missing_vlan',
+              summary: 'Expected VLAN 30 is missing',
+              resolution_status: 'open',
+            },
+          ],
+        },
+      });
+    }
+    if (url.includes('/api/system/info')) {
+      return route.fulfill({
+        json: {
+          name: 'InfraPulse',
+          version: '1.9.0-rc.1',
+          build_sha: 'testsha',
+          deployment_profile: 'generic',
+          site_name: 'Local Infrastructure',
+          oui: { available: true, record_count: 38000, updated_at: '2026-12-09T00:00:00Z', error: null },
+        },
+      });
+    }
     if (url.includes('/api/integrations/status')) {
       return route.fulfill({
         json: {
@@ -128,7 +156,12 @@ test('v1.9.0 hotel pages render real API structures cleanly', async ({ page }) =
 
   await page.getByRole('button', { name: 'Integrations' }).click();
   await expect(page.getByText('read_only_probe_required')).toBeVisible();
+  await expect(page.getByText('Expected VLAN 30 is missing')).toBeVisible();
 
   await page.getByRole('button', { name: 'Reports' }).click();
   await expect(page.locator('pre').getByText('Cosmos Stay')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await expect(page.getByText('1.9.0-rc.1')).toBeVisible();
+  await expect(page.getByText('38000 records')).toBeVisible();
 });

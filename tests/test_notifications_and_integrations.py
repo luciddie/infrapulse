@@ -80,8 +80,84 @@ def test_integrations_notifications_and_report_endpoints(monkeypatch):
 
     rep = client.get("/api/reports/hotel-summary")
     assert rep.status_code == 200
-    assert rep.json()["hotel"] == "Cosmos Stay"
+    assert rep.json()["deployment_profile"] == "generic"
 
     chains = client.get("/api/topology/chains")
     assert chains.status_code == 200
     assert "chains" in chains.json()
+
+    sys_info = client.get("/api/system/info")
+    assert sys_info.status_code == 200
+    assert sys_info.json()["version"] == "1.9.0-rc.1"
+    assert "oui" in sys_info.json()
+
+    assert st.json()["mikrotik"]["connection_status"] == "unconfigured"
+    assert st.json()["origo"]["connection_status"] == "unconfigured"
+
+
+def test_cudy_import_and_segmentation_audit():
+    from app.database import SessionLocal
+    from app.models.device import Device
+    from app.services.cudy import cudy_store
+    from app.services.segmentation_audit import segmentation_store
+
+    cudy_store.reset()
+    segmentation_store.reset()
+
+    with SessionLocal() as db:
+        db.add(
+            Device(
+                ip_address="192.168.7.10",
+                mac_address="aa:bb:cc:dd:ee:10",
+                status="online",
+            )
+        )
+        db.commit()
+
+    client = TestClient(app)
+    imp = client.post(
+        "/api/integrations/cudy/import",
+        json={
+            "aps": [
+                {
+                    "mac": "AA:BB:CC:DD:EE:10",
+                    "ip": "192.168.7.10",
+                    "name": "AP-Floor3-305",
+                    "model": "AP1300",
+                    "firmware": "2.1.0",
+                    "ssids": ["Guest-WiFi"],
+                    "vlan_id": 20,
+                    "location": "Floor 3 / Room 305",
+                    "floor": "3",
+                    "online": True,
+                }
+            ]
+        },
+    )
+    assert imp.status_code == 200
+    assert imp.json()["imported_aps"] == 1
+    assert imp.json()["matched_devices"] == 1
+    assert imp.json()["enriched_locations"] == 1
+
+    audit = client.post(
+        "/api/segmentation/audit",
+        json={
+            "expected_vlans": [{"vlan_id": 30, "name": "TV-VLAN"}],
+            "configured_vlans": [10, 20],
+            "observed_vlans": [10, 20],
+            "dhcp_networks": [{"ip": "192.168.1.55", "role": "guest_client", "mac": "aa:bb:cc:dd:ee:99"}],
+            "hotspot_hosts": [{"ip": "192.168.20.44", "bypassed": True, "authorized": False}],
+            "management_cidr": "192.168.0.0/22",
+            "expected_ssids": {"Guest-WiFi": 50},
+            "observed_aps": [{"name": "AP-Floor3-305", "ssids": ["Guest-WiFi"], "vlan_id": 20}],
+        },
+    )
+    assert audit.status_code == 200
+    findings = audit.json()["findings"]
+    types = {f["finding_type"] for f in findings}
+    assert {"missing_vlan", "ssid_vlan_mismatch", "client_in_management_network", "hotspot_bypass"}.issubset(types)
+
+    first_id = findings[0]["id"]
+    res = client.post(f"/api/segmentation/findings/{first_id}/resolve")
+    assert res.status_code == 200
+    assert res.json()["finding"]["resolution_status"] == "resolved"
