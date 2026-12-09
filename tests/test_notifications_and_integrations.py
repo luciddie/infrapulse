@@ -88,7 +88,7 @@ def test_integrations_notifications_and_report_endpoints(monkeypatch):
 
     sys_info = client.get("/api/system/info")
     assert sys_info.status_code == 200
-    assert sys_info.json()["version"] == "1.9.1"
+    assert sys_info.json()["version"] == "2.0.0-dev"
     assert "oui" in sys_info.json()
 
     assert st.json()["mikrotik"]["connection_status"] == "unconfigured"

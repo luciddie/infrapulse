@@ -169,6 +169,20 @@ class AgentClient:
             raise RuntimeError(f"Connection error on {path}: {exc.reason}") from exc
 
 
+def send_lease_heartbeat(client: AgentClient, job_uid: str, lease_token: str | None) -> bool:
+    if not lease_token:
+        return False
+    try:
+        resp = client.post_json(
+            f"/api/agent-runtime/jobs/{job_uid}/lease-heartbeat",
+            {"lease_token": lease_token},
+        )
+        return bool(resp.get("cancel_requested", False))
+    except Exception as exc:
+        logger.debug("Lease heartbeat skipped/failed for %s: %s", job_uid, exc)
+        return False
+
+
 def execute_scan_job(
     client: AgentClient,
     job: dict,
@@ -191,6 +205,7 @@ def execute_scan_job(
         client.post_json(
             f"/api/agent-runtime/jobs/{job_uid}/results",
             {
+                "lease_token": lease_token,
                 "status": "failed",
                 "hosts": [],
                 "completed_segments": completed_segments,
@@ -204,6 +219,7 @@ def execute_scan_job(
         client.post_json(
             f"/api/agent-runtime/jobs/{job_uid}/results",
             {
+                "lease_token": lease_token,
                 "status": "failed",
                 "hosts": [],
                 "completed_segments": completed_segments,
@@ -211,6 +227,10 @@ def execute_scan_job(
             },
         )
         return
+
+    exec_timeout = int(job.get("execution_timeout") or (45 if job.get("job_type") == "ping_batch" else 300))
+    deadline = time.monotonic() + exec_timeout
+    last_lease_hb = time.monotonic()
 
     segments = build_scan_segments(target_cidr, segment_prefix, completed_segments)
     total_hosts = max(1, int(job.get("progress_total") or sum(len(h) for _, h in segments)))
@@ -260,6 +280,25 @@ def execute_scan_job(
                 )
             ping_results.extend(batch_res)
             done_count = min(total_hosts, done_count + len(batch))
+
+            if time.monotonic() > deadline:
+                client.post_json(
+                    f"/api/agent-runtime/jobs/{job_uid}/results",
+                    {
+                        "lease_token": lease_token,
+                        "status": "failed",
+                        "hosts": discovered_hosts,
+                        "completed_segments": completed_segments,
+                        "error_message": f"Execution timeout ({exec_timeout}s) exceeded",
+                    },
+                )
+                return
+
+            if (time.monotonic() - last_lease_hb) >= 20.0:
+                if send_lease_heartbeat(client, job_uid, lease_token):
+                    cancelled = True
+                    break
+                last_lease_hb = time.monotonic()
 
             progress_resp = client.post_json(
                 f"/api/agent-runtime/jobs/{job_uid}/progress",
