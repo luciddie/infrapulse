@@ -90,6 +90,9 @@ test('v1.9.0 hotel pages render real API structures cleanly', async ({ page }) =
         },
       });
     }
+    if (url.includes('/api/topology/chains')) {
+      return route.fulfill({ json: { total: 0, chains: [] } });
+    }
     if (url.includes('/api/integrations/status')) {
       return route.fulfill({
         json: {

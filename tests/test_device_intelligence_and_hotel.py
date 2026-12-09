@@ -136,3 +136,25 @@ def test_sber_tv_evidence_never_confirms_from_oui_alone():
     by_ip = {c["ip_address"]: c for c in data["candidates"]}
     assert by_ip["192.168.6.10"]["tv_state"] == "Probable TV"
     assert by_ip["192.168.6.11"]["tv_state"] == "Confirmed TV"
+
+
+def test_enrich_vendors_skips_locally_administered_and_preserves_manual():
+    with SessionLocal() as db:
+        laa = Device(
+            ip_address="192.168.8.55",
+            mac_address="02:aa:bb:cc:dd:ee",
+            status="online",
+        )
+        missing_mac = Device(
+            ip_address="192.168.8.56",
+            status="online",
+        )
+        db.add_all([laa, missing_mac])
+        db.commit()
+
+    client = TestClient(app)
+    res = client.post("/api/devices/enrich-vendors")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["locally_administered_macs"] == 1
+    assert body["missing_mac"] == 1

@@ -14,6 +14,7 @@ from app.services.device_classifier import (
     ClassificationResult,
     apply_classification,
     classify_all_devices,
+    enrich_vendors_from_oui,
     evaluate_tv_evidence,
 )
 
@@ -141,6 +142,13 @@ def classify_devices_endpoint(db: Session = Depends(get_db)):
     return summary
 
 
+@classify_router.post("/enrich-vendors")
+def enrich_vendors_endpoint(reclassify: bool = True, db: Session = Depends(get_db)):
+    summary = enrich_vendors_from_oui(db, reclassify=reclassify)
+    db.commit()
+    return summary
+
+
 @router.get("/sber-tv-candidates")
 def list_sber_tv_candidates(db: Session = Depends(get_db)):
     devices = list(
@@ -159,15 +167,18 @@ def list_sber_tv_candidates(db: Session = Depends(get_db)):
         a.device_id: a
         for a in db.scalars(select(HotelRoomAssignment).where(HotelRoomAssignment.device_id.is_not(None)))
     }
+    rooms_by_id = {r.id: r for r in db.scalars(select(HotelRoom))}
     candidates = []
     for dev in devices:
         assign = assignments.get(dev.id)
+        room = rooms_by_id.get(assign.room_id) if assign else None
         candidates.append(
             evaluate_tv_evidence(
                 dev,
                 inventory_role=assign.role if assign else None,
                 switch_ip=assign.switch_ip if assign else None,
                 switch_port=assign.switch_port if assign else None,
+                room_number=room.room_number if room else None,
             )
         )
     return {

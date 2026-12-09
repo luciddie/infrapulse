@@ -231,6 +231,10 @@ export function CategoryFleetPage({
       mac_address: string | null;
       vendor: string | null;
       tv_state: string;
+      confidence?: number;
+      switch_ip?: string | null;
+      switch_port?: string | null;
+      room_number?: string | null;
       evidence: Array<{ signal: string; value: string; weight: string }>;
     }>;
   } | null>(null);
@@ -293,6 +297,26 @@ export function CategoryFleetPage({
       onChanged();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Classification failed');
+    }
+  }
+
+  async function confirmSberTv(deviceId: number) {
+    setErr('');
+    setMsg('');
+    try {
+      const resp = await fetch(`/api/devices/${deviceId}/classification`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+        },
+        body: JSON.stringify({ category: 'Smart TV', device_model: 'Sber TV' }),
+      });
+      if (!resp.ok) throw new Error(`Confirmation failed (${resp.status})`);
+      setMsg(`Confirmed device #${deviceId} as Sber TV (manual override saved).`);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Confirmation failed');
     }
   }
 
@@ -370,9 +394,14 @@ export function CategoryFleetPage({
                 <tr>
                   <th>IP</th>
                   <th>MAC</th>
-                  <th>Vendor</th>
+                  <th>Manufacturer</th>
+                  <th>Switch</th>
+                  <th>Port</th>
+                  <th>Room</th>
                   <th>State</th>
+                  <th>Confidence</th>
                   <th>Evidence</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -381,11 +410,22 @@ export function CategoryFleetPage({
                     <td>{c.ip_address}</td>
                     <td>{c.mac_address ?? '-'}</td>
                     <td>{c.vendor ?? '-'}</td>
+                    <td>{c.switch_ip ?? '-'}</td>
+                    <td>{c.switch_port ?? '-'}</td>
+                    <td>{c.room_number ?? '-'}</td>
                     <td>{c.tv_state}</td>
+                    <td>{c.confidence !== undefined ? `${Math.round(c.confidence * 100)}%` : '-'}</td>
                     <td>
                       {c.evidence.length
                         ? c.evidence.map((e) => `${e.signal}:${e.value}`).join(', ')
                         : 'No TV signals'}
+                    </td>
+                    <td>
+                      {c.tv_state !== 'Confirmed TV' && (
+                        <button type="button" onClick={() => void confirmSberTv(c.device_id)}>
+                          Confirm TV
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -400,8 +440,10 @@ export function CategoryFleetPage({
 
 export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revision: number }) {
   const [statusData, setStatusData] = useState<Record<string, unknown> | null>(null);
+  const [chains, setChains] = useState<Array<Record<string, unknown>>>([]);
   const [channels, setChannels] = useState<Array<Record<string, unknown>>>([]);
   const [history, setHistory] = useState<Array<Record<string, unknown>>>([]);
+  const [probeHost, setProbeHost] = useState('192.168.1.1');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [localRev, setLocalRev] = useState(0);
@@ -411,12 +453,14 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
     const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
     Promise.all([
       fetch('/api/integrations/status', { headers, signal: c.signal }).then((r) => r.json()),
+      fetch('/api/topology/chains', { headers, signal: c.signal }).then((r) => r.json()),
       fetch('/api/notifications/channels', { headers, signal: c.signal }).then((r) => r.json()),
       fetch('/api/notifications/history?limit=20', { headers, signal: c.signal }).then((r) => r.json()),
     ])
-      .then(([st, ch, hi]) => {
+      .then(([st, chs, ch, hi]) => {
         if (!c.signal.aborted) {
           setStatusData(st);
+          setChains(chs.chains ?? []);
           setChannels(ch.channels ?? []);
           setHistory(hi.notifications ?? []);
         }
@@ -426,6 +470,30 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
       });
     return () => c.abort();
   }, [apiKey, revision, localRev]);
+
+  async function testReadOnlyScope(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg('');
+    setErr('');
+    try {
+      const resp = await fetch('/api/integrations/probe-readonly', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+        },
+        body: JSON.stringify({ host: probeHost.trim() }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        throw new Error(body.detail || `Scope check failed (${resp.status})`);
+      }
+      const d = await resp.json();
+      setMsg(`Read-only policy verified for ${d.host}: ${d.note}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Scope check failed');
+    }
+  }
 
   async function sendTestNotification() {
     setMsg('');
@@ -469,7 +537,45 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
           <h2>
             <Router size={18} /> MikroTik & ORIGO Read-Only Status
           </h2>
+          <form onSubmit={testReadOnlyScope}>
+            <label>
+              Verify read-only policy target IP
+              <input value={probeHost} onChange={(e) => setProbeHost(e.target.value)} />
+            </label>
+            <button type="submit">Test Read-Only Scope</button>
+          </form>
           <pre style={{ overflowX: 'auto' }}>{JSON.stringify(statusData ?? {}, null, 2)}</pre>
+          <h3>Confirmed Topology Chains ({chains.length})</h3>
+          {chains.length === 0 ? (
+            <p className="empty">No confirmed topology observations recorded yet.</p>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th>Destination</th>
+                    <th>Port</th>
+                    <th>Evidence</th>
+                    <th>Confidence</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {chains.slice(0, 50).map((ch, idx) => (
+                    <tr key={idx}>
+                      <td>{String(ch.source_node ?? '-')}</td>
+                      <td>{String(ch.target_node ?? '-')}</td>
+                      <td>{String(ch.switch_port ?? '-')}</td>
+                      <td>{String(ch.source ?? '-')}</td>
+                      <td>{String(ch.confidence ?? '-')}</td>
+                      <td>{String(ch.verification_status ?? '-')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
         <section className="panel settings">

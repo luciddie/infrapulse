@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.device import Device
+from app.services.vendor import get_vendor
 
 VALID_CATEGORIES = (
     "Router",
@@ -187,6 +188,7 @@ def evaluate_tv_evidence(
     inventory_role: str | None = None,
     switch_ip: str | None = None,
     switch_port: str | None = None,
+    room_number: str | None = None,
 ) -> dict:
     """Evaluate Sber TV identification state without treating MAC OUI alone as proof."""
     evidence: list[dict[str, str]] = []
@@ -222,10 +224,13 @@ def evaluate_tv_evidence(
 
     if confirmed_signals >= 1:
         tv_state = "Confirmed TV"
+        confidence = 0.95
     elif probable_signals >= 1 or device.category == "Smart TV":
         tv_state = "Probable TV"
+        confidence = 0.70
     else:
         tv_state = "Unidentified Device"
+        confidence = 0.0
 
     return {
         "device_id": device.id,
@@ -235,5 +240,45 @@ def evaluate_tv_evidence(
         "hostname": device.hostname,
         "category": device.category,
         "tv_state": tv_state,
+        "confidence": confidence,
+        "switch_ip": switch_ip,
+        "switch_port": switch_port,
+        "room_number": room_number,
         "evidence": evidence,
+    }
+
+
+def enrich_vendors_from_oui(db: Session, *, reclassify: bool = True) -> dict:
+    """Enrich missing device vendors from the local IEEE OUI database without rescanning."""
+    devices = list(db.scalars(select(Device)))
+    enriched = 0
+    locally_administered = 0
+    missing_mac = 0
+    still_unknown_oui = 0
+
+    for dev in devices:
+        if not dev.mac_address:
+            missing_mac += 1
+            continue
+        cleaned = dev.mac_address.replace(":", "").replace("-", "").upper()
+        if len(cleaned) == 12 and (int(cleaned[:2], 16) & 2):
+            locally_administered += 1
+            continue
+        resolved = get_vendor(dev.mac_address)
+        if resolved and dev.vendor != resolved:
+            dev.vendor = resolved
+            enriched += 1
+        elif not dev.vendor:
+            still_unknown_oui += 1
+
+    db.flush()
+    classify_summary = classify_all_devices(db) if reclassify else {"updated": 0, "skipped_manual": 0}
+    return {
+        "total_devices": len(devices),
+        "vendors_enriched": enriched,
+        "locally_administered_macs": locally_administered,
+        "missing_mac": missing_mac,
+        "still_unknown_oui": still_unknown_oui,
+        "classified_updated": classify_summary["updated"],
+        "skipped_manual": classify_summary["skipped_manual"],
     }
