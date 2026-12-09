@@ -143,7 +143,7 @@ function SystemInfoPanel({apiKey,revision}:{apiKey:string;revision:number}){
   request<{version:string;build_sha:string;deployment_profile:string;site_name:string;oui:{available:boolean;record_count:number;updated_at:string|null;error:string|null}}>('/api/system/info',apiKey,c.signal).then(x=>{if(!c.signal.aborted)setInfo(x)}).catch(()=>{if(!c.signal.aborted)setInfo(null)});
   return()=>c.abort();
  },[apiKey,revision]);
- if(!info)return null;
+ if(!info||!info.oui)return null;
  return <section className="panel settings"><h2>About & Vendor Database</h2><dl><dt>Version</dt><dd>{info.version}</dd><dt>Build SHA</dt><dd>{info.build_sha}</dd><dt>Deployment Profile</dt><dd>{info.deployment_profile} ({info.site_name})</dd><dt>IEEE OUI Database</dt><dd>{info.oui.available?`Loaded (${info.oui.record_count} records, updated ${info.oui.updated_at??'unknown'})`:info.oui.error??'Unavailable'}</dd></dl></section>;
 }
 function InventoryExport({apiKey,query,status}:{apiKey:string;query:string;status:string}){
