@@ -67,6 +67,15 @@ Existing screenshots show the earlier Obsidian workspace.
 
 See [management API](docs/infrastructure-management.md) for operational limits.
 
+## Universal Network Operations & Windows Agent (v1.9.0)
+
+- **Native Windows Network Agent** (`agent/windows_agent.py`): runs on a Windows host with physical LAN access while Backend/PostgreSQL remain isolated in Docker (`internal: true`). Automatically excludes VPN, WSL, Hyper-V, and VirtualBox virtual adapters, verifies OS IPv4 routes before scanning, enforces single-instance locking, supports segmented `/24` discovery with parent-CIDR boundary hosts, bounded reverse DNS, `ping_batch` monitoring priority, and `lease_token` fencing (`X-Agent-Token` auth).
+- **Deployment Profiles**: `DEPLOYMENT_PROFILE` (`generic` default, `office`, `hotel`, `datacenter`, `custom`) and `SITE_NAME` keep InfraPulse a universal open-source platform while enabling optional hotel room mapping (`Hotel -> Building -> Section -> Floor -> Room -> Zone -> Device`, CSV import, MAC-based binding).
+- **Device Intelligence & Vendor Database**: 13-category multi-signal classifier with manual override protection, Sber TV evidence states (`Confirmed TV`, `Probable TV`, `Unidentified Device` — never confirming by MAC OUI alone), and `/api/system/oui-status` + `/api/system/info` (`version`, `build_sha`, IEEE OUI record count & SHA-256).
+- **Integrations & Segmentation Audit**: Cudy C200P export import (`import-only` status until live collector credentials are configured), read-only MikroTik/ORIGO status (`unconfigured` without credentials), Network Segmentation Audit (`/api/segmentation/audit`), and PostgreSQL-backed snapshot persistence (`integration_snapshots`).
+- **Operations & Upgrade**: see [Windows Agent Guide](docs/WINDOWS_AGENT.md), [Hotel Deployment Guide](docs/HOTEL_DEPLOYMENT.md), and [Upgrade & Rollback Guide](docs/UPGRADE_AND_ROLLBACK.md) (`f8a9b0c1d2e3 -> c3d4e5f6a7b8`).
+- **Known Limitations**: live MikroTik (`RouterOS`) and ORIGO switch collection require operator-supplied read-only credentials; Cudy C200P currently operates in `import-only` mode without controller credentials; `data/oui.csv` is excluded from Git and must be staged locally or mounted into the Backend container.
+
 ## Network intelligence and diagnostics (v1.8.0)
 
 - Diagnostics: recorded evidence with freshness, provenance and explicit unknown states.

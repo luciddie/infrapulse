@@ -113,7 +113,7 @@ test('v1.9.0 hotel pages render real API structures cleanly', async ({ page }) =
       return route.fulfill({
         json: {
           name: 'InfraPulse',
-          version: '1.9.0-rc.1',
+          version: '1.9.0',
           build_sha: 'testsha',
           deployment_profile: 'generic',
           site_name: 'Local Infrastructure',
@@ -162,6 +162,6 @@ test('v1.9.0 hotel pages render real API structures cleanly', async ({ page }) =
   await expect(page.locator('pre').getByText('Cosmos Stay')).toBeVisible();
 
   await page.getByRole('button', { name: 'Settings' }).first().click();
-  await expect(page.getByText('1.9.0-rc.1')).toBeVisible();
+  await expect(page.getByText('1.9.0')).toBeVisible();
   await expect(page.getByText('38000 records')).toBeVisible();
 });
