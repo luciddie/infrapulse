@@ -144,7 +144,7 @@ def build_synthetic_origo_observations(
             source_host=sw1,
             observed_at=ts,
             provenance="synthetic_lab",
-            data={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:50", "vlan_id": 10},
+            data={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:20", "vlan_id": 10},
         ),
         NormalizedObservation(
             kind="fdb_entry",
@@ -152,7 +152,7 @@ def build_synthetic_origo_observations(
             source_host=sw1,
             observed_at=ts,
             provenance="synthetic_lab",
-            data={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:a1", "vlan_id": 20},
+            data={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:30", "vlan_id": 20},
         ),
         NormalizedObservation(
             kind="fdb_entry",
