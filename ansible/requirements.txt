@@ -1,6 +1,6 @@
 # Verified reproducible pins for Python 3.14 (Ubuntu 26.04 / CI)
 ansible-compat==26.11.1
-ansible-core==2.20.1
+ansible-core==2.22.1
 ansible-lint==26.1.1
 attrs==26.1.0
 black==26.10.1
