@@ -1,5 +1,5 @@
 """Universal Integration SDK REST API."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,6 +15,7 @@ from app.models.network_agent import IntegrationSnapshot, NetworkAgent
 from app.repositories import network_agents as agent_repo
 from app.security import NetworkPolicyError, enforce_network_policy
 from app.services.credentials import decrypt_credentials, encrypt_credentials
+from app.services.integration_mock import collect_mock_observations
 from app.services.mikrotik_correlation import correlate_mikrotik_observations
 from app.services.switch_correlation import correlate_switch_observations
 
@@ -33,6 +34,18 @@ class ConnectionCreateRequest(BaseModel):
     retry_max_attempts: int = Field(default=3, ge=1, le=10)
     retry_backoff_seconds: int = Field(default=10, ge=1, le=300)
     freshness_ttl_seconds: int = Field(default=300, ge=30, le=86400)
+    schedule_interval_seconds: int | None = Field(default=None, ge=60, le=86400)
+    mock_mode: bool = False
+
+
+class ConnectionPatchRequest(BaseModel):
+    enabled: bool | None = None
+    schedule_interval_seconds: int | None = Field(default=None, ge=60, le=86400)
+    clear_schedule: bool = False
+    freshness_ttl_seconds: int | None = Field(default=None, ge=30, le=86400)
+    mock_mode: bool | None = None
+    credentials: dict | None = None
+    config: dict | None = None
 
 
 class CollectRequest(BaseModel):
@@ -62,6 +75,9 @@ def _serialize_connection(c: IntegrationConnection) -> dict:
         "retry_backoff_seconds": c.retry_backoff_seconds,
         "freshness_ttl_seconds": c.freshness_ttl_seconds,
         "freshness": freshness,
+        "schedule_interval_seconds": c.schedule_interval_seconds,
+        "next_run_at": c.next_run_at.isoformat() if c.next_run_at else None,
+        "mock_mode": c.mock_mode,
         "last_validated_at": c.last_validated_at.isoformat() if c.last_validated_at else None,
         "last_collected_at": c.last_collected_at.isoformat() if c.last_collected_at else None,
         "last_error": c.last_error,
@@ -98,6 +114,7 @@ def create_connection(payload: ConnectionCreateRequest, db: Session = Depends(ge
     connector = get_connector(payload.vendor)
     creds = payload.credentials or {}
     caps = connector.discover_capabilities({"host": payload.host, **payload.config}, creds)
+    now = datetime.now(timezone.utc)
     conn = IntegrationConnection(
         name=payload.name.strip(),
         vendor=payload.vendor,
@@ -111,6 +128,11 @@ def create_connection(payload: ConnectionCreateRequest, db: Session = Depends(ge
         retry_max_attempts=payload.retry_max_attempts,
         retry_backoff_seconds=payload.retry_backoff_seconds,
         freshness_ttl_seconds=payload.freshness_ttl_seconds,
+        schedule_interval_seconds=payload.schedule_interval_seconds,
+        next_run_at=(now + timedelta(seconds=payload.schedule_interval_seconds))
+        if (payload.enabled and payload.schedule_interval_seconds)
+        else None,
+        mock_mode=payload.mock_mode,
     )
     db.add(conn)
     try:
@@ -122,15 +144,106 @@ def create_connection(payload: ConnectionCreateRequest, db: Session = Depends(ge
     return {"connection": _serialize_connection(conn)}
 
 
+@router.patch("/connections/{conn_id}")
+def update_connection(conn_id: int, payload: ConnectionPatchRequest, db: Session = Depends(get_db)):
+    conn = db.get(IntegrationConnection, conn_id)
+    if conn is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    now = datetime.now(timezone.utc)
+    if payload.enabled is not None:
+        conn.enabled = payload.enabled
+    if payload.clear_schedule:
+        conn.schedule_interval_seconds = None
+        conn.next_run_at = None
+    elif payload.schedule_interval_seconds is not None:
+        conn.schedule_interval_seconds = payload.schedule_interval_seconds
+    if payload.freshness_ttl_seconds is not None:
+        conn.freshness_ttl_seconds = payload.freshness_ttl_seconds
+    if payload.mock_mode is not None:
+        conn.mock_mode = payload.mock_mode
+    if payload.config is not None:
+        conn.config_json = payload.config
+    if payload.credentials is not None:
+        conn.credentials_encrypted = encrypt_credentials(payload.credentials)
+    conn.next_run_at = (
+        (now + timedelta(seconds=conn.schedule_interval_seconds))
+        if (conn.enabled and conn.schedule_interval_seconds)
+        else None
+    )
+    db.commit()
+    db.refresh(conn)
+    return {"connection": _serialize_connection(conn)}
+
+
+@router.delete("/connections/{conn_id}")
+def delete_connection(conn_id: int, db: Session = Depends(get_db)):
+    conn = db.get(IntegrationConnection, conn_id)
+    if conn is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    db.delete(conn)
+    db.commit()
+    return {"deleted": True, "id": conn_id}
+
+
+@router.post("/connections/{conn_id}/diagnose")
+def diagnose_connection(conn_id: int, db: Session = Depends(get_db)):
+    conn = db.get(IntegrationConnection, conn_id)
+    if conn is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    checks: list[dict] = []
+    recommendations: list[str] = []
+
+    try:
+        enforce_network_policy(conn.host)
+        checks.append({"check": "network_policy", "ok": True, "detail": f"{conn.host} is within allowed networks"})
+    except NetworkPolicyError as exc:
+        checks.append({"check": "network_policy", "ok": False, "detail": str(exc)})
+        recommendations.append("Update ALLOWED_NETWORKS or use an authorized management IP.")
+
+    has_creds = bool(conn.credentials_encrypted)
+    checks.append(
+        {
+            "check": "credentials",
+            "ok": has_creds or conn.mock_mode,
+            "detail": "Encrypted credentials stored" if has_creds else ("Mock mode active (no live secrets required)" if conn.mock_mode else "No credentials configured"),
+        }
+    )
+    if not has_creds and not conn.mock_mode:
+        recommendations.append("Configure read-only credentials before running live collection.")
+
+    if conn.mock_mode:
+        checks.append({"check": "transport", "ok": True, "detail": f"Mock collector ready for {conn.vendor}"})
+    elif conn.last_error:
+        checks.append({"check": "last_run", "ok": False, "detail": conn.last_error})
+        recommendations.append("Inspect structured error in collection runs and verify SSH host-key fingerprint or TLS CA.")
+    else:
+        checks.append({"check": "last_run", "ok": True, "detail": "No recent collection errors recorded"})
+
+    overall_ok = all(item["ok"] for item in checks)
+    return {
+        "connection_id": conn.id,
+        "vendor": conn.vendor,
+        "mock_mode": conn.mock_mode,
+        "healthy": overall_ok,
+        "checks": checks,
+        "recommendations": recommendations,
+    }
+
+
 @router.post("/connections/{conn_id}/validate")
 def validate_connection(conn_id: int, db: Session = Depends(get_db)):
     conn = db.get(IntegrationConnection, conn_id)
     if conn is None:
         raise HTTPException(status_code=404, detail="Connection not found")
+    now = datetime.now(timezone.utc)
+    if conn.mock_mode:
+        conn.last_validated_at = now
+        conn.last_error = None
+        db.commit()
+        return {"valid": True, "mock_mode": True, "error": None, "connection": _serialize_connection(conn)}
     connector = get_connector(conn.vendor)
     creds = decrypt_credentials(conn.credentials_encrypted)
     ok, err = connector.validate_connection({"host": conn.host, **(conn.config_json or {})}, creds)
-    now = datetime.now(timezone.utc)
     conn.last_validated_at = now
     conn.last_error = err.message if err else None
     db.commit()
@@ -191,6 +304,32 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
             "connection": _serialize_connection(conn),
         }
 
+    if conn.mock_mode:
+        mock_obs = collect_mock_observations(conn.vendor, conn.host)
+        obs_dicts = [o.to_dict() for o in mock_obs]
+        if conn.vendor == "mikrotik":
+            correlate_mikrotik_observations(db, obs_dicts, source_host=conn.host)
+        elif conn.vendor in {"origo", "snmp", "lldp", "fdb"}:
+            correlate_switch_observations(db, obs_dicts, source_vendor=conn.vendor, source_host=conn.host)
+        run = IntegrationCollectionRun(
+            connection_id=conn.id,
+            agent_id=None,
+            status="completed",
+            observations_count=len(obs_dicts),
+            observations_json=obs_dicts[:2000],
+            structured_error=None,
+            started_at=now,
+            completed_at=datetime.now(timezone.utc),
+        )
+        db.add(run)
+        conn.last_collected_at = now
+        conn.last_error = None
+        if conn.schedule_interval_seconds:
+            conn.next_run_at = now + timedelta(seconds=conn.schedule_interval_seconds)
+        db.commit()
+        db.refresh(run)
+        return {"run": _serialize_run(run), "connection": _serialize_connection(conn), "mock_mode": True}
+
     res = connector.collect_readonly(
         host=conn.host,
         config=conn.config_json or {},
@@ -217,6 +356,8 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
     if res.ok:
         conn.last_collected_at = now
         conn.last_error = None
+        if conn.schedule_interval_seconds:
+            conn.next_run_at = now + timedelta(seconds=conn.schedule_interval_seconds)
     else:
         conn.last_error = res.error.message if res.error else "Collection failed"
     db.commit()
