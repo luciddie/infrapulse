@@ -22,44 +22,49 @@ from app.services.monitoring_scheduler import AgentMonitoringScheduler
 from app.services.switch_correlation import correlate_switch_observations
 
 
-def build_synthetic_mikrotik_observations(now: datetime | None = None) -> list[NormalizedObservation]:
-    ts = now or datetime.now(timezone.utc)
+def build_synthetic_mikrotik_observations(now: datetime | None = None) -> list[dict]:
+    ts = (now or datetime.now(timezone.utc)).isoformat()
     host = "192.0.2.1"
-    return [
+    items = [
         NormalizedObservation(
+            kind="system_identity",
             source_vendor="mikrotik",
             source_host=host,
             observed_at=ts,
-            entity_type="system_identity",
-            payload={"identity": "Lab-CCR2004", "version": "7.16", "board_name": "CCR2004-1G-12S+2XS"},
+            provenance="synthetic_lab",
+            data={"identity": "Lab-CCR2004", "version": "7.16", "board_name": "CCR2004-1G-12S+2XS"},
         ),
         NormalizedObservation(
+            kind="vlan",
             source_vendor="mikrotik",
             source_host=host,
             observed_at=ts,
-            entity_type="vlan_config",
-            payload={"vlan_id": 10, "name": "MGMT", "interface": "bridge-core"},
+            provenance="synthetic_lab",
+            data={"vlan_id": 10, "name": "MGMT", "interface": "bridge-core"},
         ),
         NormalizedObservation(
+            kind="vlan",
             source_vendor="mikrotik",
             source_host=host,
             observed_at=ts,
-            entity_type="vlan_config",
-            payload={"vlan_id": 20, "name": "VOICE", "interface": "bridge-core"},
+            provenance="synthetic_lab",
+            data={"vlan_id": 20, "name": "VOICE", "interface": "bridge-core"},
         ),
         NormalizedObservation(
+            kind="arp_entry",
             source_vendor="mikrotik",
             source_host=host,
             observed_at=ts,
-            entity_type="arp_entry",
-            payload={"address": "192.0.2.10", "mac_address": "00:11:22:33:44:10", "interface": "sfp-sfpplus1"},
+            provenance="synthetic_lab",
+            data={"address": "192.0.2.10", "mac_address": "00:11:22:33:44:10", "interface": "sfp-sfpplus1"},
         ),
         NormalizedObservation(
+            kind="dhcp_lease",
             source_vendor="mikrotik",
             source_host=host,
             observed_at=ts,
-            entity_type="dhcp_lease",
-            payload={
+            provenance="synthetic_lab",
+            data={
                 "address": "192.0.2.50",
                 "mac_address": "00:11:22:33:44:50",
                 "host_name": "cudy-ap-lab-1",
@@ -67,11 +72,12 @@ def build_synthetic_mikrotik_observations(now: datetime | None = None) -> list[N
             },
         ),
         NormalizedObservation(
+            kind="dhcp_lease",
             source_vendor="mikrotik",
             source_host=host,
             observed_at=ts,
-            entity_type="dhcp_lease",
-            payload={
+            provenance="synthetic_lab",
+            data={
                 "address": "192.0.2.101",
                 "mac_address": "00:11:22:33:44:a1",
                 "host_name": "fanvil-lab-101",
@@ -79,11 +85,12 @@ def build_synthetic_mikrotik_observations(now: datetime | None = None) -> list[N
             },
         ),
         NormalizedObservation(
+            kind="dhcp_lease",
             source_vendor="mikrotik",
             source_host=host,
             observed_at=ts,
-            entity_type="dhcp_lease",
-            payload={
+            provenance="synthetic_lab",
+            data={
                 "address": "192.0.2.150",
                 "mac_address": "00:11:22:33:44:f0",
                 "host_name": "sber-tv-lab-1",
@@ -91,24 +98,25 @@ def build_synthetic_mikrotik_observations(now: datetime | None = None) -> list[N
             },
         ),
     ]
+    return [obs.to_dict() for obs in items]
 
 
 def build_synthetic_origo_observations(
     *,
     phone_port: str = "Gi1/0/3",
     now: datetime | None = None,
-) -> list[NormalizedObservation]:
-    ts = now or datetime.now(timezone.utc)
+) -> list[dict]:
+    ts = (now or datetime.now(timezone.utc)).isoformat()
     sw1 = "192.0.2.10"
     sw2 = "192.0.2.11"
-    return [
-        # Uplink / trunk LLDP
+    items = [
         NormalizedObservation(
+            kind="lldp_neighbor",
             source_vendor="origo",
             source_host=sw1,
             observed_at=ts,
-            entity_type="lldp_neighbor",
-            payload={
+            provenance="synthetic_lab",
+            data={
                 "local_port": "Te1/0/1",
                 "remote_chassis_id": "00:11:22:33:44:01",
                 "remote_port": "sfp-sfpplus1",
@@ -117,11 +125,12 @@ def build_synthetic_origo_observations(
             },
         ),
         NormalizedObservation(
+            kind="lldp_neighbor",
             source_vendor="origo",
             source_host=sw1,
             observed_at=ts,
-            entity_type="lldp_neighbor",
-            payload={
+            provenance="synthetic_lab",
+            data={
                 "local_port": "Te1/0/2",
                 "remote_chassis_id": "00:11:22:33:44:11",
                 "remote_port": "Te1/0/1",
@@ -129,44 +138,48 @@ def build_synthetic_origo_observations(
                 "remote_management_ip": sw2,
             },
         ),
-        # Multi-MAC trunk port on sw1 -> sw2
         NormalizedObservation(
+            kind="fdb_entry",
             source_vendor="origo",
             source_host=sw1,
             observed_at=ts,
-            entity_type="fdb_entry",
-            payload={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:50", "vlan_id": 10},
+            provenance="synthetic_lab",
+            data={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:50", "vlan_id": 10},
         ),
         NormalizedObservation(
+            kind="fdb_entry",
             source_vendor="origo",
             source_host=sw1,
             observed_at=ts,
-            entity_type="fdb_entry",
-            payload={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:a1", "vlan_id": 20},
+            provenance="synthetic_lab",
+            data={"port": "Te1/0/2", "mac_address": "00:11:22:33:44:a1", "vlan_id": 20},
         ),
-        # Single-MAC access ports on sw2
         NormalizedObservation(
+            kind="fdb_entry",
             source_vendor="origo",
             source_host=sw2,
             observed_at=ts,
-            entity_type="fdb_entry",
-            payload={"port": "Gi1/0/1", "mac_address": "00:11:22:33:44:50", "vlan_id": 10},
+            provenance="synthetic_lab",
+            data={"port": "Gi1/0/1", "mac_address": "00:11:22:33:44:50", "vlan_id": 10},
         ),
         NormalizedObservation(
+            kind="fdb_entry",
             source_vendor="origo",
             source_host=sw2,
             observed_at=ts,
-            entity_type="fdb_entry",
-            payload={"port": phone_port, "mac_address": "00:11:22:33:44:a1", "vlan_id": 20},
+            provenance="synthetic_lab",
+            data={"port": phone_port, "mac_address": "00:11:22:33:44:a1", "vlan_id": 20},
         ),
         NormalizedObservation(
+            kind="fdb_entry",
             source_vendor="origo",
             source_host=sw2,
             observed_at=ts,
-            entity_type="fdb_entry",
-            payload={"port": "Gi1/0/5", "mac_address": "00:11:22:33:44:f0", "vlan_id": 30},
+            provenance="synthetic_lab",
+            data={"port": "Gi1/0/5", "mac_address": "00:11:22:33:44:f0", "vlan_id": 30},
         ),
     ]
+    return [obs.to_dict() for obs in items]
 
 
 def seed_topology_lab_scenario(db: Session) -> dict:
@@ -195,19 +208,19 @@ def seed_topology_lab_scenario(db: Session) -> dict:
     created["192.0.2.150"].category = "Smart TV"
     db.flush()
 
-    # Correlate MikroTik and ORIGO observations through the real SDK correlation services
     mk_res = correlate_mikrotik_observations(
         db,
+        build_synthetic_mikrotik_observations(now),
         source_host="192.0.2.1",
-        observations=build_synthetic_mikrotik_observations(now),
+        management_cidr="192.0.2.0/24",
     )
     l2_res = correlate_switch_observations(
         db,
+        build_synthetic_origo_observations(now=now),
+        source_vendor="origo",
         source_host="192.0.2.10",
-        observations=build_synthetic_origo_observations(now=now),
     )
 
-    # Create confirmed L2 NeighborObservation edges (including one stale link)
     iface_core = NetworkInterface(
         device_id=created["192.0.2.10"].id,
         collector="lldp",
@@ -242,12 +255,10 @@ def seed_topology_lab_scenario(db: Session) -> dict:
             remote_chassis_id="00:11:22:33:44:a1",
             remote_port_id="eth0",
             remote_device_id=created["192.0.2.101"].id,
-            # Intentionally expired to test stale evidence handling
             expires_at=now - timedelta(minutes=10),
         ),
     ])
 
-    # Offline agent scenario
     agent = NetworkAgent(
         name="topology-lab-agent",
         token_hash="lab-token-hash-only",
@@ -265,7 +276,6 @@ def seed_topology_lab_scenario(db: Session) -> dict:
     db.add(policy)
     db.flush()
 
-    # Switch outage scenario (3 consecutive failures on sw2 + ap1)
     for dev in (created["192.0.2.11"], created["192.0.2.50"]):
         for _ in range(3):
             db.add(HealthCheck(device_id=dev.id, status="no_response", latency_ms=None))

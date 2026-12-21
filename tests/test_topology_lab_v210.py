@@ -47,8 +47,9 @@ def test_topology_lab_full_synthetic_scenarios():
     with SessionLocal() as db:
         correlate_switch_observations(
             db,
+            build_synthetic_origo_observations(phone_port="Gi1/0/8", now=now),
+            source_vendor="origo",
             source_host="192.0.2.10",
-            observations=build_synthetic_origo_observations(phone_port="Gi1/0/8", now=now),
         )
         moved = upsert_device(
             db,
