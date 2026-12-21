@@ -154,4 +154,7 @@ CONNECTOR_REGISTRY: dict[str, IntegrationConnector] = {
 
 
 def get_connector(vendor: str) -> IntegrationConnector:
+    if vendor == "mikrotik":
+        from app.integrations.mikrotik import MikroTikConnector
+        return MikroTikConnector()
     return CONNECTOR_REGISTRY.get(vendor, CONNECTOR_REGISTRY["generic"])

@@ -183,6 +183,78 @@ def send_lease_heartbeat(client: AgentClient, job_uid: str, lease_token: str | N
         return False
 
 
+def load_local_credentials(credential_ref: str | None) -> dict:
+    """Resolve credentials locally on the agent by reference (never transmitted in job payloads)."""
+    if not credential_ref:
+        return {}
+    ref = str(credential_ref).strip()
+    env_key = f"INFRAPULSE_CRED_{ref.upper().replace('-', '_')}"
+    raw_env = os.environ.get(env_key)
+    if raw_env:
+        try:
+            parsed = json.loads(raw_env)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            pass
+    cred_file = os.environ.get(
+        "INFRAPULSE_AGENT_CREDENTIALS_FILE",
+        os.path.join(os.environ.get("LOCALAPPDATA", "."), "InfraPulse", "agent_credentials.json"),
+    )
+    if os.path.exists(cred_file):
+        try:
+            with open(cred_file, "r", encoding="utf-8") as fh:
+                all_creds = json.load(fh)
+            entry = all_creds.get(ref) if isinstance(all_creds, dict) else None
+            if isinstance(entry, dict):
+                return entry
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+def execute_collector_job(client: AgentClient, job: dict) -> None:
+    job_uid = job["job_uid"]
+    lease_token = job.get("lease_token")
+    spec = job.get("collector_spec") or {}
+    vendor = str(spec.get("vendor") or "generic")
+    host = str(spec.get("host") or job.get("target_cidr", "").split("/")[0])
+    if not host or vendor not in {"mikrotik", "generic"}:
+        client.post_json(
+            f"/api/agent-runtime/jobs/{job_uid}/collector-results",
+            {
+                "lease_token": lease_token,
+                "status": "failed",
+                "observations": [],
+                "error_message": f"Unsupported collector vendor '{vendor}'",
+            },
+        )
+        return
+
+    from app.integrations.sdk import get_connector
+
+    creds = load_local_credentials(spec.get("credential_ref"))
+    send_lease_heartbeat(client, job_uid, lease_token)
+    connector = get_connector(vendor)
+    result = connector.collect_readonly(
+        host=host,
+        config=spec,
+        credentials=creds,
+        agent_id=job.get("agent_id"),
+    )
+    obs_list = [o.to_dict() for o in result.observations][:5000]
+    client.post_json(
+        f"/api/agent-runtime/jobs/{job_uid}/collector-results",
+        {
+            "lease_token": lease_token,
+            "status": "completed" if result.ok else "failed",
+            "observations": obs_list,
+            "structured_error": result.error.to_dict() if result.error else None,
+            "error_message": result.error.message if result.error else None,
+        },
+    )
+
+
 def execute_scan_job(
     client: AgentClient,
     job: dict,
@@ -240,13 +312,26 @@ def execute_scan_job(
 
     if job.get("job_type") == "ping_batch":
         all_hosts = [ip for _, h_list in segments for ip in h_list]
+        ping_results: list[dict] = []
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            ping_results = list(
-                executor.map(
-                    lambda ip: ping_host(ip, source_ip=selected["ip"]),
-                    all_hosts,
-                )
-            )
+            futures = [executor.submit(ping_host, ip, source_ip=selected["ip"]) for ip in all_hosts]
+            for fut in futures:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    for pending in futures:
+                        pending.cancel()
+                    client.post_json(
+                        f"/api/agent-runtime/jobs/{job_uid}/results",
+                        {
+                            "lease_token": lease_token,
+                            "status": "failed",
+                            "hosts": [],
+                            "completed_segments": completed_segments,
+                            "error_message": f"Execution timeout ({exec_timeout}s) exceeded",
+                        },
+                    )
+                    return
+                ping_results.append(fut.result(timeout=remaining))
         batch_hosts = [
             {
                 "ip": item["ip"],
@@ -391,6 +476,8 @@ def send_heartbeat(client: AgentClient) -> list[dict]:
                 "segmented_scan": True,
                 "route_check": True,
                 "vpn_exclusion": True,
+                "collector_collect": True,
+                "mikrotik_readonly": True,
                 "reported_at": datetime.now(timezone.utc).isoformat(),
             },
         },
@@ -421,8 +508,11 @@ def run_agent_loop(
             job = claim.get("job")
             if job:
                 logger.info("Claimed job %s (%s)", job["job_uid"], job["target_cidr"])
-                interfaces = get_interfaces()
-                execute_scan_job(client, job, interfaces)
+                if job.get("job_type") == "collector_collect":
+                    execute_collector_job(client, job)
+                else:
+                    interfaces = get_interfaces()
+                    execute_scan_job(client, job, interfaces)
                 last_hb = 0.0
         except Exception as exc:
             logger.warning("Agent cycle error: %s", exc)

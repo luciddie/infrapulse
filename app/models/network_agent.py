@@ -64,7 +64,7 @@ class AgentJob(Base):
     __tablename__ = "agent_jobs"
     __table_args__ = (
         CheckConstraint(
-            "job_type IN ('scan_cidr', 'scan_segmented', 'arp_refresh', 'ping_batch')",
+            "job_type IN ('scan_cidr', 'scan_segmented', 'arp_refresh', 'ping_batch', 'collector_collect')",
             name="ck_agent_job_type",
         ),
         CheckConstraint(
@@ -102,6 +102,7 @@ class AgentJob(Base):
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
     policy_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    connection_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     progress_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     progress_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

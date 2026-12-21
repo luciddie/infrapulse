@@ -18,5 +18,12 @@ InfraPulse v2.0.0 replaces fixed 600-second leases with bounded, type-aware job 
 ## 3. Universal Integration SDK (`app/integrations/sdk.py`)
 
 - **Connector Contract**: `IntegrationConnector` (`validate_connection`, `discover_capabilities`, `collect_readonly`) producing `NormalizedObservation` records with `source_vendor`, `source_host`, `observed_at`, and `provenance`.
-- **Credential Protection**: Credentials are encrypted at rest via Fernet (`app/services/credentials.py`), never returned by `/api/integration-sdk/*` endpoints, and decrypted only inside authorized collection runs.
+- **Credential Protection**: Credentials are encrypted at rest via Fernet / `MultiFernet` (`app/services/credentials.py`, supporting `INTEGRATION_ENCRYPTION_PREVIOUS_KEYS` rotation via `rotate_encrypted_credentials`), never returned by `/api/integration-sdk/*` endpoints, and decrypted only inside authorized collection runs.
 - **Collection History & Freshness**: Every run is recorded in `integration_collection_runs` with `observations_count`, `observations_json`, and `structured_error`.
+
+## 4. MikroTik Read-Only Collector (`app/integrations/mikrotik.py`)
+
+- **Strict Read-Only Contract**: `MikroTikConnector` collects RouterOS v7 state using a fixed allowlist of read-only SSH commands (`ROUTEROS_READONLY_SECTIONS`) and REST API `GET` paths (`is_safe_rest_path`). Arbitrary commands and mutating RouterOS operations are rejected by `is_safe_readonly_command`.
+- **Transport & Verification**: Supports RouterOS v7 REST API (`httpx` with TLS verification and optional `ca_cert_pem`) and SSH (`paramiko` with `_PinnedHostKeyPolicy` verifying `ssh_host_fingerprint` SHA-256 or known-hosts). Credentials and secret values are scrubbed from logs/errors via `redact_secrets`.
+- **Typed Agent Delegation**: When `agent_id` is set on a connection, `POST /api/integration-sdk/connections/{id}/collect` enqueues a typed `collector_collect` job (`agent_jobs.connection_id`). On claim, `WindowsAgent` receives only `collector_spec` (no secrets), resolves `credential_ref` locally (`load_local_credentials`), executes the allowlisted collector within `execution_timeout` with lease heartbeats, and submits results to `POST /api/agent-runtime/jobs/{job_uid}/collector-results`.
+- **Device Correlation & Segmentation**: `correlate_mikrotik_observations` (`app/services/mikrotik_correlation.py`) correlates DHCP leases, ARP, interfaces, bridge hosts, VLANs, and HotSpot hosts against `devices` (MAC-first matching, recording `DeviceIpHistory` on IP changes without overwriting manual metadata) and stores normalized `configured` vs `observed` VLAN and segmentation findings in `IntegrationSnapshot("mikrotik_latest")`.

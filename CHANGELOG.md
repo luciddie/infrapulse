@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-dev - Phase 2: MikroTik Live Integration
+
+- Read-only `MikroTikConnector` (`app/integrations/mikrotik.py`) for RouterOS v7 via SSH (`paramiko`, host-key fingerprint pinning) and REST API (`httpx`, TLS verification), with fixed read-only command/path allowlists and secret redaction.
+- Typed `collector_collect` agent job lifecycle (`agent_jobs.connection_id`, `POST /api/agent-runtime/jobs/{job_uid}/collector-results`), local `credential_ref` resolution in `agent/windows_agent.py` (secrets never leave the agent), and absolute `execution_timeout` enforcement across `/lease-heartbeat` and `ping_batch`.
+- `MultiFernet` credential key rotation (`INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`, `rotate_encrypted_credentials`) in `app/services/credentials.py`.
+- `correlate_mikrotik_observations` (`app/services/mikrotik_correlation.py`) with MAC-first device matching, `DeviceIpHistory` tracking, manual metadata preservation, `configured` vs `observed` VLAN separation, and segmentation findings (`GET /api/integration-sdk/mikrotik/latest`).
+- Obsidian UI `MikroTikPanel` (`frontend/src/integrations/MikroTikPanel.tsx`) inside `Integrations` with connection management, Test Connection, Collect Now, DHCP/ARP/Interfaces/VLAN/Bridge Hosts/HotSpot tables, and segmentation findings, plus `docs/MIKROTIK_COLLECTOR.md`.
+
 ## 2.0.0-dev - Phase 1: Reliable Agent Runtime & Integration Engine
 
 - Reliable Agent Job Lifecycle (`agent_jobs` fields `attempt_count`, `max_attempts`, `execution_timeout`, `lease_expires_at`, `last_progress_at`, `next_retry_at`, `failure_reason`, `policy_id`), `/lease-heartbeat` endpoint, exponential retry backoff, terminal `failed` state, and per-job-type timeouts.

@@ -11,8 +11,11 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.integrations.sdk import get_connector
 from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
+from app.models.network_agent import IntegrationSnapshot, NetworkAgent
+from app.repositories import network_agents as agent_repo
 from app.security import NetworkPolicyError, enforce_network_policy
 from app.services.credentials import decrypt_credentials, encrypt_credentials
+from app.services.mikrotik_correlation import correlate_mikrotik_observations
 
 router = APIRouter(prefix="/api/integration-sdk", tags=["Integration SDK"])
 
@@ -147,19 +150,61 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
     connector = get_connector(conn.vendor)
     creds = decrypt_credentials(conn.credentials_encrypted)
     now = datetime.now(timezone.utc)
+
+    if payload.agent_id is not None:
+        agent = db.get(NetworkAgent, payload.agent_id)
+        if agent is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        if agent.status == "disabled":
+            raise HTTPException(status_code=409, detail="Agent is disabled")
+        target_cidr = f"{conn.host}/32"
+        if not agent_repo.is_cidr_allowed_for_agent(agent, target_cidr):
+            raise HTTPException(status_code=403, detail="Target host is outside agent allowed CIDRs")
+        job = agent_repo.create_job(
+            db,
+            agent=agent,
+            job_type="collector_collect",
+            target_cidr=target_cidr,
+            interface_ip=None,
+            workers=1,
+            resolve_dns=False,
+            segment_prefix=32,
+            max_attempts=conn.retry_max_attempts,
+            execution_timeout=120,
+            connection_id=conn.id,
+        )
+        run = IntegrationCollectionRun(
+            connection_id=conn.id,
+            agent_id=agent.id,
+            status="queued",
+            observations_count=0,
+            observations_json=[],
+            started_at=now,
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        return {
+            "run": _serialize_run(run),
+            "job": agent_repo.serialize_job(job),
+            "connection": _serialize_connection(conn),
+        }
+
     res = connector.collect_readonly(
         host=conn.host,
         config=conn.config_json or {},
         credentials=creds,
-        agent_id=payload.agent_id,
+        agent_id=None,
     )
     obs_dicts = [o.to_dict() for o in res.observations]
+    if res.ok and conn.vendor == "mikrotik":
+        correlate_mikrotik_observations(db, obs_dicts, source_host=conn.host)
     run = IntegrationCollectionRun(
         connection_id=conn.id,
-        agent_id=payload.agent_id,
+        agent_id=None,
         status="completed" if res.ok else "failed",
         observations_count=len(obs_dicts),
-        observations_json=obs_dicts,
+        observations_json=obs_dicts[:2000],
         structured_error=res.error.to_dict() if res.error else None,
         started_at=now,
         completed_at=datetime.now(timezone.utc),
@@ -190,3 +235,11 @@ def list_collection_runs(conn_id: int, limit: int = 20, db: Session = Depends(ge
         )
     )
     return {"runs": [_serialize_run(r) for r in rows]}
+
+
+@router.get("/mikrotik/latest")
+def get_mikrotik_latest(db: Session = Depends(get_db)):
+    snap = db.get(IntegrationSnapshot, "mikrotik_latest")
+    if snap is None:
+        return {"available": False, "snapshot": None}
+    return {"available": True, "snapshot": snap.payload_json, "updated_at": snap.updated_at.isoformat()}

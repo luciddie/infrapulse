@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from ipaddress import IPv4Address, IPv4Network
 import logging
 from typing import Literal
@@ -35,7 +36,7 @@ class AgentCreateRequest(BaseModel):
 
 class AgentJobCreateRequest(BaseModel):
     agent_id: int
-    job_type: Literal["scan_cidr", "scan_segmented", "arp_refresh", "ping_batch"] = "scan_segmented"
+    job_type: Literal["scan_cidr", "scan_segmented", "arp_refresh", "ping_batch", "collector_collect"] = "scan_segmented"
     target_cidr: str = Field(default="192.168.0.0/20", max_length=64)
     interface_ip: str | None = None
     workers: int = Field(default=4, ge=1, le=16)
@@ -269,7 +270,29 @@ def agent_claim_job(
     db.commit()
     if job is None:
         return {"job": None}
-    return {"job": repo.serialize_job(job, include_lease=True)}
+    payload = repo.serialize_job(job, include_lease=True)
+    if job.job_type == "collector_collect" and job.connection_id is not None:
+        from app.models.integration_sdk import IntegrationConnection
+        conn = db.get(IntegrationConnection, job.connection_id)
+        if conn is not None:
+            cfg = conn.config_json or {}
+            # Never include plaintext passwords or encrypted tokens in job payloads
+            payload["collector_spec"] = {
+                "connection_id": conn.id,
+                "vendor": conn.vendor,
+                "host": conn.host,
+                "port": conn.port,
+                "protocol": conn.protocol,
+                "transport": cfg.get("transport", "ssh"),
+                "credential_ref": cfg.get("credential_ref"),
+                "ssh_host_key_sha256": cfg.get("ssh_host_key_sha256"),
+                "require_host_key": cfg.get("require_host_key", True),
+                "tls_verify": cfg.get("tls_verify", True),
+                "tls_ca_file": cfg.get("tls_ca_file"),
+                "allow_insecure_http": cfg.get("allow_insecure_http", False),
+                "timeout_seconds": job.execution_timeout,
+            }
+    return {"job": payload}
 
 
 @runtime_router.post("/jobs/{job_uid}/progress")
@@ -325,6 +348,85 @@ def agent_job_lease_heartbeat(
         "cancel_requested": job.cancel_requested,
         "lease_expires_at": job.lease_expires_at.isoformat() if job.lease_expires_at else None,
     }
+
+
+class CollectorResultsRequest(BaseModel):
+    lease_token: str | None = Field(default=None, max_length=64)
+    status: Literal["completed", "failed", "cancelled"] = "completed"
+    observations: list[dict] = Field(default_factory=list, max_length=10000)
+    structured_error: dict | None = None
+    error_message: str | None = Field(default=None, max_length=500)
+
+
+@runtime_router.post("/jobs/{job_uid}/collector-results")
+def agent_collector_results(
+    job_uid: str,
+    payload: CollectorResultsRequest,
+    agent: NetworkAgent = Depends(require_agent_token),
+    db: Session = Depends(get_db),
+):
+    from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
+    from app.services.mikrotik_correlation import correlate_mikrotik_observations
+
+    try:
+        job = repo.get_job_by_uid(db, job_uid)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid job UID") from exc
+    if job is None or job.agent_id != agent.id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status in {"completed", "cancelled", "failed"}:
+        return {"status": "ok", "job": repo.serialize_job(job)}
+    if not repo.verify_job_lease(job, payload.lease_token):
+        raise HTTPException(status_code=409, detail="Stale or invalid job lease")
+
+    now = datetime.now(timezone.utc)
+    correlation_summary: dict = {}
+    conn = db.get(IntegrationConnection, job.connection_id) if job.connection_id else None
+    if payload.status == "completed" and conn is not None and conn.vendor == "mikrotik":
+        correlation_summary = correlate_mikrotik_observations(
+            db,
+            payload.observations,
+            source_host=conn.host,
+        ).get("correlation", {})
+
+    if conn is not None:
+        run = IntegrationCollectionRun(
+            connection_id=conn.id,
+            agent_id=agent.id,
+            status=payload.status,
+            observations_count=len(payload.observations),
+            observations_json=payload.observations[:2000],
+            structured_error=payload.structured_error,
+            started_at=job.started_at or now,
+            completed_at=now,
+        )
+        db.add(run)
+        if payload.status == "completed":
+            conn.last_collected_at = now
+            conn.last_error = None
+        else:
+            conn.last_error = payload.error_message or (
+                payload.structured_error.get("message") if isinstance(payload.structured_error, dict) else "Collector failed"
+            )
+
+    job.status = payload.status
+    job.error_message = payload.error_message
+    job.failure_reason = (
+        None if payload.status == "completed" else ("cancelled" if payload.status == "cancelled" else "collector_error")
+    )
+    job.lease_token = None
+    job.lease_expires_at = None
+    job.completed_at = now
+    job.updated_at = now
+    if payload.status == "completed":
+        job.progress_done = job.progress_total
+        job.progress_percent = 100.0
+    job.result_summary_json = {
+        "observations_count": len(payload.observations),
+        "correlation": correlation_summary,
+    }
+    db.commit()
+    return {"status": "ok", "job": repo.serialize_job(job)}
 
 
 @runtime_router.post("/jobs/{job_uid}/results")

@@ -72,6 +72,7 @@ def serialize_job(job: AgentJob, *, include_lease: bool = False) -> dict:
         "next_retry_at": job.next_retry_at.isoformat() if job.next_retry_at else None,
         "failure_reason": job.failure_reason,
         "policy_id": job.policy_id,
+        "connection_id": job.connection_id,
         "cancel_requested": job.cancel_requested,
         "progress_done": job.progress_done,
         "progress_total": job.progress_total,
@@ -179,6 +180,7 @@ def is_cidr_allowed_for_agent(agent: NetworkAgent, target_cidr: str) -> bool:
 DEFAULT_EXECUTION_TIMEOUTS: dict[str, int] = {
     "ping_batch": 45,
     "arp_refresh": 90,
+    "collector_collect": 120,
     "scan_cidr": 300,
     "scan_segmented": 900,
 }
@@ -186,6 +188,7 @@ DEFAULT_EXECUTION_TIMEOUTS: dict[str, int] = {
 DEFAULT_LEASE_SECONDS: dict[str, int] = {
     "ping_batch": 60,
     "arp_refresh": 120,
+    "collector_collect": 150,
     "scan_cidr": 180,
     "scan_segmented": 300,
 }
@@ -218,6 +221,7 @@ def create_job(
     max_attempts: int = 3,
     execution_timeout: int | None = None,
     policy_id: int | None = None,
+    connection_id: int | None = None,
 ) -> AgentJob:
     network = ipaddress.IPv4Network(target_cidr, strict=False)
     norm_cidr = str(network)
@@ -247,6 +251,7 @@ def create_job(
         max_attempts=max(1, min(max_attempts, 10)),
         execution_timeout=max(5, min(timeout_val, 3600)),
         policy_id=policy_id,
+        connection_id=connection_id,
         progress_done=0,
         progress_total=total_hosts,
         progress_percent=0.0,
@@ -286,7 +291,6 @@ def recover_expired_jobs(db: Session, agent_id: int | None = None) -> int:
         exec_timed_out = (
             job.started_at is not None
             and (now - job.started_at).total_seconds() > (job.execution_timeout or 600)
-            and (job.last_progress_at is None or (now - job.last_progress_at).total_seconds() > (job.execution_timeout or 600))
         )
         if not (lease_expired or legacy_timeout or exec_timed_out):
             continue

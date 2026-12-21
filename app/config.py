@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     agent_monitoring_scheduler_enabled: bool = True
     agent_monitoring_tick_seconds: int = Field(default=5, ge=1, le=60)
     integration_encryption_key: SecretStr | None = None
+    integration_encryption_previous_keys: SecretStr | None = None
     incident_failure_threshold: int = Field(default=3, ge=1)
     service_incident_failure_threshold: int = Field(default=3, ge=1)
     telegram_enabled: bool = False
