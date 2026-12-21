@@ -268,6 +268,12 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
     if conn.mock_mode and payload.agent_id is not None:
         raise HTTPException(status_code=409, detail="Mock connections cannot run on a network agent")
 
+    if not conn.mock_mode:
+        try:
+            enforce_network_policy(conn.host)
+        except NetworkPolicyError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
     if payload.agent_id is not None:
         agent = db.get(NetworkAgent, payload.agent_id)
         if agent is None:

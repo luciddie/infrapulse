@@ -10,9 +10,10 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, engine
-from app.integrations.sdk import get_connector
+from app.integrations.sdk import IntegrationError, get_connector
 from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
 from app.models.report_schedule import ReportRun, ReportSchedule
+from app.security import NetworkPolicyError, enforce_network_policy
 from app.services.credentials import decrypt_credentials
 from app.services.integration_mock import collect_mock_observations
 from app.services.mikrotik_correlation import correlate_mikrotik_observations
@@ -111,6 +112,25 @@ def run_due_integration_schedules_once(db: Session, *, now: datetime | None = No
             conn.last_collected_at = current
             conn.last_error = None
         else:
+            try:
+                enforce_network_policy(conn.host)
+            except NetworkPolicyError:
+                conn.last_error = "Target outside allowed networks"
+                conn.next_run_at = current + timedelta(seconds=interval)
+                db.add(
+                    IntegrationCollectionRun(
+                        connection_id=conn.id,
+                        status="failed",
+                        observations_count=0,
+                        observations_json=[],
+                        structured_error=IntegrationError(
+                            code="network_policy_denied", message=conn.last_error
+                        ).to_dict(),
+                        started_at=current,
+                        completed_at=current,
+                    )
+                )
+                continue
             connector = get_connector(conn.vendor)
             creds = decrypt_credentials(conn.credentials_encrypted)
             res = connector.collect_readonly(

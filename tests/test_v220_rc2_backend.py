@@ -9,9 +9,10 @@ from app.database import SessionLocal
 from app.main import app
 from app.models.asset import DeviceGroup
 from app.models.device import Device
-from app.models.integration_sdk import IntegrationConnection
+from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
 from app.models.network_agent import IntegrationSnapshot
 from app.models.report_schedule import ReportSchedule
+from app.security import NetworkPolicyError
 from app.services.operations_scheduler import (
     run_due_integration_schedules_once,
     run_due_report_schedules_once,
@@ -108,3 +109,32 @@ def test_operations_scheduler_executes_due_reports_and_integrations():
     assert runs.status_code == 200
     assert runs.json()["total"] == 1
     assert runs.json()["runs"][0]["status"] == "completed"
+
+
+def test_scheduled_collection_rechecks_network_policy(monkeypatch):
+    def deny_target(host):
+        raise NetworkPolicyError("Target outside allowed networks")
+
+    def unexpected_connector(vendor):
+        raise AssertionError("Denied collection must not open a connector")
+
+    monkeypatch.setattr("app.services.operations_scheduler.enforce_network_policy", deny_target)
+    monkeypatch.setattr("app.services.operations_scheduler.get_connector", unexpected_connector)
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        conn = IntegrationConnection(
+            name="Denied target",
+            vendor="generic",
+            host="192.0.2.1",
+            enabled=True,
+            schedule_interval_seconds=300,
+            next_run_at=now - timedelta(minutes=1),
+        )
+        db.add(conn)
+        db.commit()
+
+        assert run_due_integration_schedules_once(db, now=now) == []
+        run = db.scalar(select(IntegrationCollectionRun))
+        assert run.status == "failed"
+        assert run.structured_error["code"] == "network_policy_denied"
+        assert conn.next_run_at > now
