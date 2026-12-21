@@ -41,6 +41,8 @@ def test_incident_center_workflow_maintenance_and_correlation():
             NeighborObservation(
                 local_interface_id=iface.id,
                 protocol="lldp",
+                remote_chassis_id="00:11:22:33:44:55",
+                remote_port_id="eth0",
                 remote_device_id=ap1.id,
                 expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
             )
