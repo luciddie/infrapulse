@@ -127,4 +127,10 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 .table-scroll tbody tr:hover{background:#ffffff05}
 @media(max-width:1240px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.devices-toolbar-grid{grid-template-columns:1fr}}
 @media(max-width:960px){.overview-grid,.settings-grid,.settings-grid>.account-security-grid{grid-template-columns:1fr}}
-@media(max-width:650px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.actions-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.mobile-nav-btn{display:none;flex-shrink:0;margin-left:0}
+.nav-backdrop{display:none}
+.freshness-mini-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.freshness-tile{background:#ffffff07;border:1px solid #ffffff0e;border-radius:12px;padding:10px 12px;display:grid;gap:2px}
+.freshness-tile strong{font-size:18px;font-variant-numeric:tabular-nums}
+.freshness-tile small{font-size:11px;color:#a1a1aa}
+@media(max-width:650px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.actions-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.mobile-nav-btn{display:inline-flex}aside nav{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:6px;scrollbar-width:thin}aside nav button{flex:0 0 auto;white-space:nowrap;padding:8px 12px;font-size:12px}aside.open nav{flex-wrap:wrap;overflow-x:visible}aside.open .nav-group{display:grid;width:100%}aside.open .nav-group-label{display:block}}
