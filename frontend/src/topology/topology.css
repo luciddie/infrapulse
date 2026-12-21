@@ -28,6 +28,16 @@
 .topology-filters .topology-checkbox{flex-direction:row;align-items:center;min-width:170px;padding:10px 0}
 .topology-checkbox input{width:auto;accent-color:#8dd47e}
 .topology-summary{margin:12px 0}
+
+.conn-map-wrap{display:grid;gap:8px}
+.conn-map-toolbar{padding:8px 0}
+.conn-map-toolbar input[type="search"]{background:#101012;border:1px solid #ffffff22;border-radius:10px;padding:7px 11px;min-width:180px;flex:1;color:inherit}
+.conn-map-toolbar select{margin:0;padding:7px 10px;font-size:12px}
+.conn-map-subtitle{font-size:12px;margin:0}
+.conn-map-compact{height:380px}
+.conn-card-title{font-size:12px;font-weight:600;fill:#f4f4f5;pointer-events:none}
+.conn-card-sub{font-size:10.5px;fill:#cbd5e1;pointer-events:none}
+.conn-card-meta{font-size:10px;fill:#94a3b8;pointer-events:none}
 @media(max-width:1100px){.topology-workspace{grid-template-columns:1fr}}
 
 .port-dashboard{margin-top:12px;border-top:1px solid #ffffff22;padding-top:8px;min-width:0}
