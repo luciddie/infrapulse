@@ -16,6 +16,7 @@ from app.repositories import network_agents as agent_repo
 from app.security import NetworkPolicyError, enforce_network_policy
 from app.services.credentials import decrypt_credentials, encrypt_credentials
 from app.services.mikrotik_correlation import correlate_mikrotik_observations
+from app.services.switch_correlation import correlate_switch_observations
 
 router = APIRouter(prefix="/api/integration-sdk", tags=["Integration SDK"])
 
@@ -197,8 +198,11 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
         agent_id=None,
     )
     obs_dicts = [o.to_dict() for o in res.observations]
-    if res.ok and conn.vendor == "mikrotik":
-        correlate_mikrotik_observations(db, obs_dicts, source_host=conn.host)
+    if res.ok:
+        if conn.vendor == "mikrotik":
+            correlate_mikrotik_observations(db, obs_dicts, source_host=conn.host)
+        elif conn.vendor in {"origo", "snmp", "lldp", "fdb"}:
+            correlate_switch_observations(db, obs_dicts, source_vendor=conn.vendor, source_host=conn.host)
     run = IntegrationCollectionRun(
         connection_id=conn.id,
         agent_id=None,
@@ -240,6 +244,14 @@ def list_collection_runs(conn_id: int, limit: int = 20, db: Session = Depends(ge
 @router.get("/mikrotik/latest")
 def get_mikrotik_latest(db: Session = Depends(get_db)):
     snap = db.get(IntegrationSnapshot, "mikrotik_latest")
+    if snap is None:
+        return {"available": False, "snapshot": None}
+    return {"available": True, "snapshot": snap.payload_json, "updated_at": snap.updated_at.isoformat()}
+
+
+@router.get("/l2/latest")
+def get_l2_latest(db: Session = Depends(get_db)):
+    snap = db.get(IntegrationSnapshot, "l2_latest")
     if snap is None:
         return {"available": False, "snapshot": None}
     return {"available": True, "snapshot": snap.payload_json, "updated_at": snap.updated_at.isoformat()}

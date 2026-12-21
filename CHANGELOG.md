@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-dev - Phase 3: ORIGO, SNMP, LLDP & FDB Collectors
+
+- Read-only `OrigoConnector`, `SnmpSdkConnector`, `LldpSdkConnector`, and `FdbSdkConnector` (`app/integrations/network_collectors.py`) supporting SNMPv2c/v3 and pinned-host-key ORIGO SSH (`ORIGO_READONLY_COMMANDS`).
+- Unified Layer-2 switch correlation (`app/services/switch_correlation.py`) matching `fdb_entry` MACs to `devices`, separating multi-MAC uplink/trunk ports from single-MAC access ports, and exposing `GET /api/integration-sdk/l2/latest`.
+- `WindowsAgent` (`agent/windows_agent.py`) and `/api/agent-runtime/jobs/{job_uid}/collector-results` support for `origo`, `snmp`, `lldp`, and `fdb` collector jobs.
+- Obsidian UI `SwitchCollectorsPanel` (`frontend/src/integrations/SwitchCollectorsPanel.tsx`) inside `Integrations` with FDB, LLDP, Interfaces, VLANs, and PoE tabs, plus `docs/SWITCH_COLLECTORS.md`.
+
 ## 2.0.0-dev - Phase 2: MikroTik Live Integration
 
 - Read-only `MikroTikConnector` (`app/integrations/mikrotik.py`) for RouterOS v7 via SSH (`paramiko`, host-key fingerprint pinning) and REST API (`httpx`, TLS verification), with fixed read-only command/path allowlists and secret redaction.

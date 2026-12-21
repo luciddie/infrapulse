@@ -382,12 +382,22 @@ def agent_collector_results(
     now = datetime.now(timezone.utc)
     correlation_summary: dict = {}
     conn = db.get(IntegrationConnection, job.connection_id) if job.connection_id else None
-    if payload.status == "completed" and conn is not None and conn.vendor == "mikrotik":
-        correlation_summary = correlate_mikrotik_observations(
-            db,
-            payload.observations,
-            source_host=conn.host,
-        ).get("correlation", {})
+    if payload.status == "completed" and conn is not None:
+        if conn.vendor == "mikrotik":
+            correlation_summary = correlate_mikrotik_observations(
+                db,
+                payload.observations,
+                source_host=conn.host,
+            ).get("correlation", {})
+        elif conn.vendor in {"origo", "snmp", "lldp", "fdb"}:
+            from app.services.switch_correlation import correlate_switch_observations
+
+            correlation_summary = correlate_switch_observations(
+                db,
+                payload.observations,
+                source_vendor=conn.vendor,
+                source_host=conn.host,
+            ).get("correlation", {})
 
     if conn is not None:
         run = IntegrationCollectionRun(

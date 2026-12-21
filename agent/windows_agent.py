@@ -219,7 +219,7 @@ def execute_collector_job(client: AgentClient, job: dict) -> None:
     spec = job.get("collector_spec") or {}
     vendor = str(spec.get("vendor") or "generic")
     host = str(spec.get("host") or job.get("target_cidr", "").split("/")[0])
-    if not host or vendor not in {"mikrotik", "generic"}:
+    if not host or vendor not in {"mikrotik", "origo", "snmp", "lldp", "fdb", "generic"}:
         client.post_json(
             f"/api/agent-runtime/jobs/{job_uid}/collector-results",
             {

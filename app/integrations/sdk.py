@@ -157,4 +157,18 @@ def get_connector(vendor: str) -> IntegrationConnector:
     if vendor == "mikrotik":
         from app.integrations.mikrotik import MikroTikConnector
         return MikroTikConnector()
+    if vendor in {"origo", "snmp", "lldp", "fdb"}:
+        from app.integrations.network_collectors import (
+            FdbSdkConnector,
+            LldpSdkConnector,
+            OrigoConnector,
+            SnmpSdkConnector,
+        )
+        mapping: dict[str, IntegrationConnector] = {
+            "origo": OrigoConnector(),
+            "snmp": SnmpSdkConnector(),
+            "lldp": LldpSdkConnector(),
+            "fdb": FdbSdkConnector(),
+        }
+        return mapping[vendor]
     return CONNECTOR_REGISTRY.get(vendor, CONNECTOR_REGISTRY["generic"])
