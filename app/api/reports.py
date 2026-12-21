@@ -1,0 +1,217 @@
+"""Reports Center API: preview, CSV/PDF export, and periodic report schedules."""
+
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.report_schedule import ReportSchedule
+from app.services.reports import (
+    build_report,
+    compute_next_run,
+    render_report_csv,
+    render_report_pdf,
+)
+
+router = APIRouter(prefix="/api/reports", tags=["Reports"])
+
+ReportType = Literal["inventory", "availability", "incidents", "sla", "changes"]
+
+
+class ReportScheduleCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    report_type: ReportType
+    export_format: Literal["csv", "pdf"] = "csv"
+    cadence: Literal["daily", "weekly", "monthly"] = "weekly"
+    window: Literal["24h", "7d", "30d"] = "7d"
+    sla_target_pct: float = Field(default=99.9, ge=50.0, le=100.0)
+    group_id: int | None = Field(default=None, ge=1)
+    recipient_channel: Literal["archive", "telegram"] = "archive"
+    enabled: bool = True
+
+
+class ReportSchedulePatch(BaseModel):
+    enabled: bool | None = None
+    cadence: Literal["daily", "weekly", "monthly"] | None = None
+    export_format: Literal["csv", "pdf"] | None = None
+
+
+def _serialize_schedule(row: ReportSchedule) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "report_type": row.report_type,
+        "export_format": row.export_format,
+        "cadence": row.cadence,
+        "window": row.window,
+        "sla_target_pct": row.sla_target_pct,
+        "group_id": row.group_id,
+        "recipient_channel": row.recipient_channel,
+        "enabled": row.enabled,
+        "last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
+        "next_run_at": row.next_run_at.isoformat() if row.next_run_at else None,
+        "last_row_count": row.last_row_count,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.get("/preview")
+def preview_report(
+    report_type: ReportType = Query(default="inventory"),
+    window: Literal["24h", "7d", "30d", "custom"] = Query(default="7d"),
+    start_at: datetime | None = Query(default=None),
+    end_at: datetime | None = Query(default=None),
+    sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
+    group_id: int | None = Query(default=None, ge=1),
+    status: str | None = Query(default=None, max_length=32),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=200, ge=1, le=1000),
+    db: Session = Depends(get_db),
+):
+    try:
+        return build_report(
+            db,
+            report_type=report_type,
+            window=window,
+            start_at=start_at,
+            end_at=end_at,
+            sla_target_pct=sla_target,
+            group_id=group_id,
+            status_filter=status,
+            q=q,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/export")
+def export_report(
+    report_type: ReportType = Query(default="inventory"),
+    format: Literal["csv", "pdf"] = Query(default="csv"),
+    window: Literal["24h", "7d", "30d", "custom"] = Query(default="7d"),
+    start_at: datetime | None = Query(default=None),
+    end_at: datetime | None = Query(default=None),
+    sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
+    group_id: int | None = Query(default=None, ge=1),
+    status: str | None = Query(default=None, max_length=32),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=500, ge=1, le=5000),
+    db: Session = Depends(get_db),
+):
+    try:
+        report = build_report(
+            db,
+            report_type=report_type,
+            window=window,
+            start_at=start_at,
+            end_at=end_at,
+            sla_target_pct=sla_target,
+            group_id=group_id,
+            status_filter=status,
+            q=q,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if format == "pdf":
+        content = render_report_pdf(report)
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="infrapulse-{report_type}-report.pdf"'
+            },
+        )
+    content = render_report_csv(report)
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="infrapulse-{report_type}-report.csv"'
+        },
+    )
+
+
+@router.get("/schedules")
+def list_report_schedules(db: Session = Depends(get_db)):
+    rows = list(db.scalars(select(ReportSchedule).order_by(ReportSchedule.id.asc())))
+    return {"total": len(rows), "schedules": [_serialize_schedule(r) for r in rows]}
+
+
+@router.post("/schedules", status_code=201)
+def create_report_schedule(payload: ReportScheduleCreate, db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    row = ReportSchedule(
+        name=payload.name.strip(),
+        report_type=payload.report_type,
+        export_format=payload.export_format,
+        cadence=payload.cadence,
+        window=payload.window,
+        sla_target_pct=payload.sla_target_pct,
+        group_id=payload.group_id,
+        recipient_channel=payload.recipient_channel,
+        enabled=payload.enabled,
+        next_run_at=compute_next_run(payload.cadence, now) if payload.enabled else None,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"schedule": _serialize_schedule(row)}
+
+
+@router.patch("/schedules/{schedule_id}")
+def update_report_schedule(
+    schedule_id: int,
+    payload: ReportSchedulePatch,
+    db: Session = Depends(get_db),
+):
+    row = db.get(ReportSchedule, schedule_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Report schedule not found")
+    if payload.enabled is not None:
+        row.enabled = payload.enabled
+    if payload.cadence is not None:
+        row.cadence = payload.cadence
+    if payload.export_format is not None:
+        row.export_format = payload.export_format
+    row.next_run_at = compute_next_run(row.cadence) if row.enabled else None
+    db.commit()
+    db.refresh(row)
+    return {"schedule": _serialize_schedule(row)}
+
+
+@router.post("/schedules/{schedule_id}/run")
+def run_report_schedule_now(schedule_id: int, db: Session = Depends(get_db)):
+    row = db.get(ReportSchedule, schedule_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Report schedule not found")
+    report = build_report(
+        db,
+        report_type=row.report_type,
+        window=row.window,
+        sla_target_pct=row.sla_target_pct,
+        group_id=row.group_id,
+    )
+    now = datetime.now(timezone.utc)
+    row.last_run_at = now
+    row.last_row_count = len(report["rows"])
+    row.next_run_at = compute_next_run(row.cadence, now) if row.enabled else None
+    db.commit()
+    db.refresh(row)
+    return {"schedule": _serialize_schedule(row), "generated_rows": row.last_row_count}
+
+
+@router.delete("/schedules/{schedule_id}")
+def delete_report_schedule(schedule_id: int, db: Session = Depends(get_db)):
+    row = db.get(ReportSchedule, schedule_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Report schedule not found")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": schedule_id}

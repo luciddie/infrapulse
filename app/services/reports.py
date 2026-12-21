@@ -1,0 +1,340 @@
+"""Reports Center generation, CSV/PDF rendering, and schedule helpers."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.models.asset import DeviceGroupMember
+from app.models.device import Device
+from app.models.device_audit import DeviceAudit
+from app.models.device_event import DeviceEvent
+from app.models.incident import Incident
+from app.services.sla_analytics import compute_sla_analytics, resolve_window_bounds
+
+CADENCE_DELTAS: dict[str, timedelta] = {
+    "daily": timedelta(days=1),
+    "weekly": timedelta(days=7),
+    "monthly": timedelta(days=30),
+}
+
+
+def compute_next_run(cadence: str, now: datetime | None = None) -> datetime:
+    current = now or datetime.now(timezone.utc)
+    return current + CADENCE_DELTAS.get(cadence, timedelta(days=7))
+
+
+def build_report(
+    db: Session,
+    *,
+    report_type: str,
+    window: str = "7d",
+    start_at: datetime | None = None,
+    end_at: datetime | None = None,
+    sla_target_pct: float = 99.9,
+    group_id: int | None = None,
+    status_filter: str | None = None,
+    q: str | None = None,
+    limit: int = 200,
+) -> dict:
+    now = datetime.now(timezone.utc)
+    w_start, w_end, resolved_window = resolve_window_bounds(
+        window, start_at=start_at, end_at=end_at, now=now
+    )
+
+    if report_type == "inventory":
+        stmt = select(Device)
+        if group_id is not None:
+            stmt = stmt.join(
+                DeviceGroupMember, DeviceGroupMember.device_id == Device.id
+            ).where(DeviceGroupMember.group_id == group_id)
+        if status_filter and status_filter != "all":
+            stmt = stmt.where(Device.status == status_filter)
+        if q and q.strip():
+            pat = f"%{q.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Device.ip_address.ilike(pat),
+                    Device.hostname.ilike(pat),
+                    Device.vendor.ilike(pat),
+                    Device.category.ilike(pat),
+                )
+            )
+        total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+        devices = list(db.scalars(stmt.order_by(Device.id.asc()).limit(limit)))
+        columns = ["id", "ip_address", "hostname", "display_name", "category", "vendor", "status", "site", "last_seen"]
+        rows = [
+            {
+                "id": d.id,
+                "ip_address": d.ip_address,
+                "hostname": d.hostname or "",
+                "display_name": d.display_name or "",
+                "category": d.category or "Unknown",
+                "vendor": d.vendor or "Unknown",
+                "status": d.status,
+                "site": d.site or "",
+                "last_seen": d.last_seen.isoformat() if d.last_seen else "",
+            }
+            for d in devices
+        ]
+        return {
+            "report_type": "inventory",
+            "title": "Inventory Report",
+            "generated_at": now.isoformat(),
+            "window": resolved_window,
+            "total": total,
+            "summary": {"total_devices": total, "exported_rows": len(rows)},
+            "columns": columns,
+            "rows": rows,
+        }
+
+    if report_type in ("availability", "sla"):
+        sla = compute_sla_analytics(
+            db,
+            window=window,
+            start_at=start_at,
+            end_at=end_at,
+            sla_target_pct=sla_target_pct,
+            group_id=group_id,
+            q=q,
+            limit=limit,
+            now=now,
+        )
+        if report_type == "availability":
+            columns = [
+                "device_id",
+                "ip_address",
+                "hostname",
+                "uptime_pct",
+                "effective_downtime_seconds",
+                "avg_latency_ms",
+                "packet_loss_pct",
+                "data_quality",
+            ]
+            title = "Availability Report"
+        else:
+            columns = [
+                "device_id",
+                "ip_address",
+                "hostname",
+                "uptime_pct",
+                "sla_met",
+                "mttr_seconds",
+                "mtbf_seconds",
+                "maintenance_excluded_seconds",
+                "data_quality",
+            ]
+            title = f"SLA Compliance Report (Target {sla_target_pct}%)"
+        rows = [{col: item.get(col) for col in columns} for item in sla["devices"]]
+        return {
+            "report_type": report_type,
+            "title": title,
+            "generated_at": now.isoformat(),
+            "window": resolved_window,
+            "total": sla["total"],
+            "summary": sla["summary"],
+            "columns": columns,
+            "rows": rows,
+        }
+
+    if report_type == "incidents":
+        stmt = (
+            select(Incident, Device)
+            .join(Device, Device.id == Incident.device_id)
+            .where(
+                Incident.started_at >= w_start,
+                Incident.started_at <= w_end,
+            )
+        )
+        if status_filter and status_filter != "all":
+            stmt = stmt.where(Incident.status == status_filter)
+        if group_id is not None:
+            stmt = stmt.join(
+                DeviceGroupMember, DeviceGroupMember.device_id == Device.id
+            ).where(DeviceGroupMember.group_id == group_id)
+        if q and q.strip():
+            pat = f"%{q.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Device.ip_address.ilike(pat),
+                    Device.hostname.ilike(pat),
+                    Incident.reason.ilike(pat),
+                )
+            )
+        items = db.execute(stmt.order_by(Incident.started_at.desc()).limit(limit)).all()
+        columns = [
+            "incident_id",
+            "ip_address",
+            "hostname",
+            "severity",
+            "status",
+            "reason",
+            "started_at",
+            "resolved_at",
+            "acknowledged_by",
+            "suppressed_by_maintenance",
+        ]
+        rows = [
+            {
+                "incident_id": inc.id,
+                "ip_address": dev.ip_address,
+                "hostname": dev.hostname or "",
+                "severity": inc.severity,
+                "status": inc.status,
+                "reason": inc.reason,
+                "started_at": inc.started_at.isoformat() if inc.started_at else "",
+                "resolved_at": inc.resolved_at.isoformat() if inc.resolved_at else "",
+                "acknowledged_by": inc.acknowledged_by or "",
+                "suppressed_by_maintenance": inc.suppressed_by_maintenance,
+            }
+            for inc, dev in items
+        ]
+        return {
+            "report_type": "incidents",
+            "title": "Incident History Report",
+            "generated_at": now.isoformat(),
+            "window": resolved_window,
+            "total": len(rows),
+            "summary": {
+                "total_incidents": len(rows),
+                "open": sum(1 for r in rows if r["status"] == "open"),
+                "resolved": sum(1 for r in rows if r["status"] == "resolved"),
+            },
+            "columns": columns,
+            "rows": rows,
+        }
+
+    if report_type == "changes":
+        ev_rows = db.execute(
+            select(DeviceEvent, Device)
+            .join(Device, Device.id == DeviceEvent.device_id)
+            .where(DeviceEvent.created_at >= w_start, DeviceEvent.created_at <= w_end)
+            .order_by(DeviceEvent.created_at.desc())
+            .limit(limit)
+        ).all()
+        au_rows = db.execute(
+            select(DeviceAudit, Device)
+            .join(Device, Device.id == DeviceAudit.device_id)
+            .where(DeviceAudit.created_at >= w_start, DeviceAudit.created_at <= w_end)
+            .order_by(DeviceAudit.created_at.desc())
+            .limit(limit)
+        ).all()
+        combined: list[dict] = []
+        for ev, dev in ev_rows:
+            combined.append(
+                {
+                    "timestamp": ev.created_at.isoformat() if ev.created_at else "",
+                    "kind": ev.event_type,
+                    "ip_address": dev.ip_address,
+                    "hostname": dev.hostname or "",
+                    "source": ev.source,
+                    "summary": json.dumps(ev.details)[:120] if ev.details else "",
+                }
+            )
+        for au, dev in au_rows:
+            combined.append(
+                {
+                    "timestamp": au.created_at.isoformat() if au.created_at else "",
+                    "kind": f"METADATA_{au.action.upper()}",
+                    "ip_address": dev.ip_address,
+                    "hostname": dev.hostname or "",
+                    "source": "operator",
+                    "summary": json.dumps(au.changes)[:120] if au.changes else "",
+                }
+            )
+        combined.sort(key=lambda r: r["timestamp"], reverse=True)
+        combined = combined[:limit]
+        columns = ["timestamp", "kind", "ip_address", "hostname", "source", "summary"]
+        return {
+            "report_type": "changes",
+            "title": "Infrastructure Changes Report",
+            "generated_at": now.isoformat(),
+            "window": resolved_window,
+            "total": len(combined),
+            "summary": {"total_changes": len(combined)},
+            "columns": columns,
+            "rows": combined,
+        }
+
+    raise ValueError(f"Unsupported report_type '{report_type}'")
+
+
+def render_report_csv(report: dict) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    columns = report["columns"]
+    writer.writerow(columns)
+    for row in report["rows"]:
+        writer.writerow(["" if row.get(col) is None else str(row.get(col)) for col in columns])
+    return buf.getvalue().encode("utf-8")
+
+
+def _pdf_escape(text: str) -> str:
+    ascii_safe = text.encode("ascii", errors="replace").decode("ascii")
+    return ascii_safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def render_report_pdf(report: dict) -> bytes:
+    """Minimal self-contained PDF 1.4 renderer without external binary dependencies."""
+    lines: list[str] = [
+        f"InfraPulse - {report['title']}",
+        f"Generated: {report['generated_at']} | Window: {report['window']} | Rows: {len(report['rows'])}",
+        "-" * 92,
+        " | ".join(report["columns"]),
+        "-" * 92,
+    ]
+    for row in report["rows"][:80]:
+        vals = [str(row.get(col) if row.get(col) is not None else "-")[:24] for col in report["columns"]]
+        lines.append(" | ".join(vals))
+
+    # Paginate 42 lines per page
+    pages_lines = [lines[i : i + 42] for i in range(0, max(1, len(lines)), 42)]
+    objects: list[bytes] = []
+    page_obj_ids: list[int] = []
+    # Obj 1: Catalog, Obj 2: Pages, Obj 3: Font
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.append(b"")  # placeholder for Pages
+    objects.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n")
+
+    next_id = 4
+    for p_lines in pages_lines:
+        stream_parts = ["BT", "/F1 9 Tf", "40 760 Td", "14 TL"]
+        for line in p_lines:
+            stream_parts.append(f"({_pdf_escape(line[:110])}) Tj T*")
+        stream_parts.append("ET")
+        stream_bytes = "\n".join(stream_parts).encode("ascii")
+        content_id = next_id
+        page_id = next_id + 1
+        next_id += 2
+        objects.append(
+            f"{content_id} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+            + stream_bytes
+            + b"\nendstream\nendobj\n"
+        )
+        objects.append(
+            f"{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>\nendobj\n".encode("ascii")
+        )
+        page_obj_ids.append(page_id)
+
+    kids = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+    objects[1] = f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {len(page_obj_ids)} >>\nendobj\n".encode("ascii")
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(out)

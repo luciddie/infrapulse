@@ -27,6 +27,7 @@ from app.api.auth import router as auth_router
 from app.api.monitoring_policies import router as monitoring_policies_router
 from app.api.analytics import router as analytics_router
 from app.api.dashboard import router as dashboard_router
+from app.api.reports import router as reports_router
 from app.api.integrations_sdk import router as integrations_sdk_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
@@ -119,6 +120,7 @@ app.include_router(auth_router)
 app.include_router(monitoring_policies_router, dependencies=[Depends(require_api_key)])
 app.include_router(analytics_router, dependencies=[Depends(require_api_key)])
 app.include_router(dashboard_router, dependencies=[Depends(require_api_key)])
+app.include_router(reports_router, dependencies=[Depends(require_api_key)])
 app.include_router(integrations_sdk_router, dependencies=[Depends(require_api_key)])
 app.include_router(agent_runtime_router)
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])

@@ -19,6 +19,7 @@ import {AgentsPage} from './agents/AgentsPage';
 import {MonitoringPoliciesPanel} from './monitoring/MonitoringPoliciesPanel';
 import {SlaAnalyticsPanel} from './monitoring/SlaAnalyticsPanel';
 import {AdvancedDashboard} from './dashboard/AdvancedDashboard';
+import {ReportsCenter} from './reports/ReportsCenter';
 import {IncidentCenter} from './incidents/IncidentCenter';
 import {BulkDeviceBar, CsvImportPanel, DeviceIntelligenceSection} from './devices/DeviceIntelligenceTools';
 import {HotelRoomsPage, CategoryFleetPage, IntegrationsPage, ReportsPage} from './hotel/HotelPages';
@@ -232,7 +233,7 @@ function App(){
  {page==='Access Points'&&<CategoryFleetPage title="Access Points" category="Access Point" apiKey={key} revision={revision} onChanged={()=>setRevision(n=>n+1)}/>}
  {page==='IP Phones'&&<CategoryFleetPage title="IP Phones" category="IP Phone" apiKey={key} revision={revision} onChanged={()=>setRevision(n=>n+1)}/>}
  {page==='Televisions'&&<CategoryFleetPage title="Televisions" category="Smart TV" apiKey={key} revision={revision} onChanged={()=>setRevision(n=>n+1)}/>}
- {page==='Reports'&&<ReportsPage apiKey={key} revision={revision}/>}
+ {page==='Reports'&&<><ReportsCenter apiKey={key} revision={revision}/><ReportsPage apiKey={key} revision={revision}/></>}
  {page==='Integrations'&&<IntegrationsPage apiKey={key} revision={revision}/>}
  {page==='Events'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / EVENTS</span><h1>Events</h1><p>Recorded network and availability changes</p></div><EventTimeline apiKey={key} revision={revision}/></section>}
  {page==='Assets'&&<section><div className="hero"><span className="eyebrow">INFRASTRUCTURE / ASSETS</span><h1>Assets</h1><p>Inventory groups and site distribution</p></div><AssetOverview apiKey={key} revision={revision} onChanged={()=>setRevision(n=>n+1)}/></section>}
