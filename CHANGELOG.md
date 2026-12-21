@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0 - Network Operations & Analytics
+
+- **Availability & SLA Analytics** (`app/services/sla_analytics.py`, `app/api/analytics.py`, `frontend/src/monitoring/SlaAnalyticsPanel.tsx`): batched SQL uptime, downtime, MTTR, MTBF, latency, and packet-loss analytics across `24h`, `7d`, `30d`, and custom date ranges with maintenance window exclusion, group summaries, and explicit `ok` / `stale` / `insufficient_data` indicators.
+- **Advanced Dashboard** (`app/models/dashboard.py`, `app/api/dashboard.py`, `frontend/src/dashboard/AdvancedDashboard.tsx`, migration `h5c6d7e8f9a0`): customizable Operations & Analytics widget grid on `Overview` (add, remove, reorder, and persist layout per user/actor) with SLA/incident KPIs, 24h performance latency trend, infrastructure health, and agent/integration status.
+- **Reports Center** (`app/models/report_schedule.py`, `app/services/reports.py`, `app/api/reports.py`, `frontend/src/reports/ReportsCenter.tsx`, migration `i6d7e8f9a0b1`): inventory, availability, incident history, SLA compliance, and infrastructure changes reports with filtering, preview, CSV/PDF export, and recurring report schedules.
+- **Network Diagnostics** (`app/services/network_diagnostics.py`, `app/api/diagnostics.py`, `frontend/src/diagnostics/TopologyDiagnosticsPanel.tsx`): topology-aware outage correlation, observed L2/neighbor dependency mapping, chronological event/diagnostic timeline, and explicit evidence, limitations, and confidence levels.
+- **Integration Center** (`app/services/integration_mock.py`, `app/api/integrations_sdk.py`, `frontend/src/integrations/IntegrationCenterPanel.tsx`, migration `j7e8f9a0b1c2`): unified collector schedule management, connection diagnostics, write-only encrypted credential updates, run history, and deterministic RFC 5737 mock mode for MikroTik, ORIGO, and Cudy.
+- **RBAC** (`app/models/auth.py`, `app/security.py`, `app/api/users.py`, `frontend/src/auth/UserManagementPanel.tsx`, migration `k8f9a0b1c2d3`): `admin`, `operator`, and read-only `viewer` roles with server-side enforcement, user/role administration, last-admin protection, and authentication/RBAC audit logging.
+
 ## 2.1.0 - Monitoring & Operations
 
 - **Monitoring Center** (`frontend/src/monitoring/MonitoringPoliciesPanel.tsx`, `app/api/monitoring_policies.py`): full policy CRUD and editing (`PATCH`), device group + explicit ID target selection, priority/interval/timeout controls, 6-state freshness summary & interactive filters (`online`, `offline`, `stale`, `unknown`, `agent_unavailable`, `monitoring_paused`), per-device availability/latency charts, and `ping_batch` execution history.
