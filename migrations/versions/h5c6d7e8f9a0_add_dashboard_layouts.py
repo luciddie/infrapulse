@@ -30,7 +30,6 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("owner_key"),
     )
     op.create_index("ix_dashboard_layouts_owner_key", "dashboard_layouts", ["owner_key"], unique=True)
 
