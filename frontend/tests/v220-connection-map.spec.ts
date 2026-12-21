@@ -59,6 +59,11 @@ test('v2.2.0 SprutHub-style Connection Map renders device hierarchy, confirmed l
   await expect(mapSvg.getByText('[1] Core-CCR2004')).toBeVisible();
   await expect(mapSvg.getByText('[2] ORIGO-SW-1')).toBeVisible();
   await expect(mapSvg.getByText('[3] AP-101')).toBeVisible();
+  await expect(mapSvg.getByText('ether1', { exact: true })).toBeVisible();
+
+  await page.getByLabel('Filter map subnet').selectOption('192.168.4.0/24');
+  await expect(mapSvg.getByText('[2] ORIGO-SW-1')).toBeVisible();
+  await page.getByLabel('Filter map subnet').selectOption('all');
 
   await mapSvg.getByRole('button', { name: /AP-101/ }).click();
   await expect(page.getByRole('region', { name: 'Device details' })).toBeVisible();

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent } from 'react';
+import type { PointerEvent, WheelEvent } from 'react';
 
 export type MapDevice = {
   id: number;
@@ -68,6 +68,17 @@ function subnet24(ip: string): string {
   return parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}.0/24` : 'unknown';
 }
 
+function matchesRoleFilter(d: MapDevice, roleFilter: string): boolean {
+  if (roleFilter === 'all') return true;
+  if (roleFilter === 'offline') return d.status === 'offline';
+  const cat = (d.category || '').toLowerCase();
+  if (roleFilter === 'infra') return isInfraDevice(d);
+  if (roleFilter === 'ap') return cat.includes('access point');
+  if (roleFilter === 'phone') return cat.includes('phone');
+  if (roleFilter === 'tv') return cat.includes('tv');
+  return true;
+}
+
 export function ConnectionMap({
   devices,
   apiKey,
@@ -82,16 +93,28 @@ export function ConnectionMap({
   onSelectDevice?: (d: MapDevice) => void;
 }) {
   const [search, setSearch] = useState('');
+  const [subnetFilter, setSubnetFilter] = useState('all');
+  const [roleFilter, setRoleFilter] = useState('all');
   const [mode, setMode] = useState<'auto' | 'confirmed' | 'logical'>('auto');
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 20, y: 20 });
+  const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [chains, setChains] = useState<Array<Record<string, unknown>>>([]);
   const [l2Snap, setL2Snap] = useState<Record<string, unknown> | null>(null);
   const [mkSnap, setMkSnap] = useState<Record<string, unknown> | null>(null);
 
   const svgRef = useRef<SVGSVGElement>(null);
-  const dragRef = useRef<{ id: number; x: number; y: number; px: number; py: number } | null>(null);
+  const panDragRef = useRef<{ id: number; x: number; y: number; px: number; py: number } | null>(null);
+  const nodeDragRef = useRef<{
+    id: number;
+    key: string;
+    startX: number;
+    startY: number;
+    origDx: number;
+    origDy: number;
+    moved: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const c = new AbortController();
@@ -109,7 +132,16 @@ export function ConnectionMap({
     return () => c.abort();
   }, [apiKey, revision]);
 
-  const { nodes, edges, width, height, usingConfirmed, totalMatched } = useMemo(() => {
+  const availableSubnets = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of devices) {
+      const s = subnet24(d.ip_address);
+      if (s !== 'unknown') set.add(s);
+    }
+    return [...set].sort();
+  }, [devices]);
+
+  const { nodes, edges, width, height, usingConfirmed, totalMatched, totalMatchingPool } = useMemo(() => {
     const devByIp = new Map(devices.map((d) => [d.ip_address, d]));
     const devByMac = new Map(
       devices.filter((d) => d.mac_address).map((d) => [d.mac_address!.toLowerCase(), d]),
@@ -157,10 +189,11 @@ export function ConnectionMap({
     const useConfirmed = mode === 'confirmed' || (mode === 'auto' && hasConfirmed);
 
     const needle = search.trim().toLowerCase();
-    const maxEndpoints = compact ? 18 : 42;
+    const maxEndpoints = compact ? 18 : 48;
 
     const rawNodesMap = new Map<string, Omit<MapNode, 'x' | 'y'>>();
     const rawEdges: Array<{ from: string; to: string; label: string; confirmed: boolean }> = [];
+    let poolCount = 0;
 
     const ensureNode = (key: string, tierHint: 0 | 1 | 2): void => {
       if (rawNodesMap.has(key)) return;
@@ -189,27 +222,40 @@ export function ConnectionMap({
 
     if (useConfirmed) {
       const filtered = confirmedEdgesRaw.filter((e) => {
-        if (!needle) return true;
         const a = devByIp.get(e.from);
         const b = devByIp.get(e.to);
+        if (subnetFilter !== 'all' && subnet24(e.from) !== subnetFilter && subnet24(e.to) !== subnetFilter) {
+          return false;
+        }
+        if (roleFilter !== 'all' && (!a || !matchesRoleFilter(a, roleFilter)) && (!b || !matchesRoleFilter(b, roleFilter))) {
+          return false;
+        }
+        if (!needle) return true;
         return [e.from, e.to, e.label, a?.hostname, a?.display_name, b?.hostname, b?.display_name, b?.vendor, b?.category]
           .some((v) => v?.toLowerCase().includes(needle));
       });
       const seenEdge = new Set<string>();
-      for (const e of filtered.slice(0, compact ? 28 : 80)) {
+      const uniqueFiltered = filtered.filter((e) => {
         const eid = `${e.from}->${e.to}`;
-        if (seenEdge.has(eid)) continue;
+        if (seenEdge.has(eid)) return false;
         seenEdge.add(eid);
+        return true;
+      });
+      poolCount = uniqueFiltered.length;
+      for (const e of uniqueFiltered.slice(0, compact ? 28 : 80)) {
         ensureNode(e.from, 0);
         ensureNode(e.to, 2);
         rawEdges.push({ ...e, confirmed: true });
       }
     } else {
       const matching = devices.filter((d) => {
+        if (subnetFilter !== 'all' && subnet24(d.ip_address) !== subnetFilter) return false;
+        if (!matchesRoleFilter(d, roleFilter)) return false;
         if (!needle) return true;
         return [d.ip_address, d.hostname, d.display_name, d.vendor, d.category, d.mac_address]
           .some((v) => v?.toLowerCase().includes(needle));
       });
+      poolCount = matching.length;
 
       const routers = matching.filter((d) => isInfraDevice(d) && !isSwitchDevice(d)).slice(0, 8);
       const switches = matching.filter((d) => isSwitchDevice(d)).slice(0, 14);
@@ -221,7 +267,7 @@ export function ConnectionMap({
           key: coreKey,
           idLabel: '[GW]',
           title: 'Core Gateway / Network',
-          subtitle: 'Logical subnet root',
+          subtitle: subnetFilter === 'all' ? 'Logical subnet root' : subnetFilter,
           meta: `${matching.length} matching devices`,
           role: 'infra',
           tier: 0,
@@ -241,12 +287,11 @@ export function ConnectionMap({
       }
     }
 
-    // Tiered column layout (SprutHub-like left-to-right hierarchy with generous spacing)
     const byTier: Record<0 | 1 | 2, Array<Omit<MapNode, 'x' | 'y'>>> = { 0: [], 1: [], 2: [] };
     for (const n of rawNodesMap.values()) byTier[n.tier].push(n);
 
     const activeTiers = ([0, 1, 2] as const).filter((t) => byTier[t].length > 0);
-    const colGap = 310;
+    const colGap = 320;
     const rowGap = 86;
     const maxRows = Math.max(1, ...activeTiers.map((t) => byTier[t].length));
     const canvasH = Math.max(380, maxRows * rowGap + 60);
@@ -258,10 +303,11 @@ export function ConnectionMap({
       const totalH = colItems.length * rowGap;
       const startY = Math.max(24, (canvasH - totalH) / 2);
       colItems.forEach((item, rowIdx) => {
+        const off = nodeOffsets[item.key];
         positionedNodes.push({
           ...item,
-          x: 24 + colIdx * colGap,
-          y: startY + rowIdx * rowGap,
+          x: 24 + colIdx * colGap + (off?.dx ?? 0),
+          y: startY + rowIdx * rowGap + (off?.dy ?? 0),
         });
       });
     });
@@ -281,25 +327,79 @@ export function ConnectionMap({
       height: canvasH,
       usingConfirmed: useConfirmed,
       totalMatched: rawNodesMap.size,
+      totalMatchingPool: poolCount,
     };
-  }, [devices, chains, l2Snap, mkSnap, mode, search, compact]);
+  }, [devices, chains, l2Snap, mkSnap, mode, search, subnetFilter, roleFilter, compact, nodeOffsets]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.key, n])), [nodes]);
 
+  function onWheel(e: WheelEvent<SVGSVGElement>) {
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    setZoom((z) => Math.min(2.5, Math.max(0.35, z * factor)));
+  }
+
   function onPointerDown(e: PointerEvent<SVGSVGElement>) {
     if (e.button !== 0 || (e.target as Element).closest('[data-interactive]')) return;
-    dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+    panDragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
+
+  function onNodePointerDown(e: PointerEvent<SVGGElement>, key: string) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const off = nodeOffsets[key] ?? { dx: 0, dy: 0 };
+    nodeDragRef.current = {
+      id: e.pointerId,
+      key,
+      startX: e.clientX,
+      startY: e.clientY,
+      origDx: off.dx,
+      origDy: off.dy,
+      moved: false,
+    };
+    svgRef.current?.setPointerCapture(e.pointerId);
+  }
+
   function onPointerMove(e: PointerEvent<SVGSVGElement>) {
-    const d = dragRef.current;
-    if (!d || d.id !== e.pointerId) return;
     const m = svgRef.current?.getScreenCTM();
     if (!m || !m.a) return;
-    setPan({ x: d.px + (e.clientX - d.x) / m.a, y: d.py + (e.clientY - d.y) / m.a });
+
+    const nd = nodeDragRef.current;
+    if (nd && nd.id === e.pointerId) {
+      const dxScreen = e.clientX - nd.startX;
+      const dyScreen = e.clientY - nd.startY;
+      if (Math.hypot(dxScreen, dyScreen) > 4) {
+        nd.moved = true;
+      }
+      if (nd.moved) {
+        const dx = nd.origDx + dxScreen / (m.a * zoom);
+        const dy = nd.origDy + dyScreen / (m.a * zoom);
+        setNodeOffsets((prev) => ({ ...prev, [nd.key]: { dx, dy } }));
+      }
+      return;
+    }
+
+    const pd = panDragRef.current;
+    if (pd && pd.id === e.pointerId) {
+      setPan({ x: pd.px + (e.clientX - pd.x) / m.a, y: pd.py + (e.clientY - pd.y) / m.a });
+    }
   }
+
   function onPointerUp(e: PointerEvent<SVGSVGElement>) {
-    if (dragRef.current?.id === e.pointerId) dragRef.current = null;
+    if (nodeDragRef.current?.id === e.pointerId) {
+      const finished = nodeDragRef.current;
+      nodeDragRef.current = null;
+      if (!finished.moved) {
+        const node = nodeMap.get(finished.key);
+        if (node) {
+          setSelectedKey(node.key);
+          if (node.device && onSelectDevice) onSelectDevice(node.device);
+        }
+      }
+    }
+    if (panDragRef.current?.id === e.pointerId) {
+      panDragRef.current = null;
+    }
   }
 
   return (
@@ -312,6 +412,20 @@ export function ConnectionMap({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <select aria-label="Filter map subnet" value={subnetFilter} onChange={(e) => setSubnetFilter(e.target.value)}>
+          <option value="all">All subnets</option>
+          {availableSubnets.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+        <select aria-label="Filter map role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+          <option value="all">All roles</option>
+          <option value="infra">Routers / Switches / Servers</option>
+          <option value="ap">Access Points</option>
+          <option value="phone">IP Phones</option>
+          <option value="tv">Smart TVs</option>
+          <option value="offline">Offline only</option>
+        </select>
         <select aria-label="Connection map mode" value={mode} onChange={(e) => setMode(e.target.value as 'auto' | 'confirmed' | 'logical')}>
           <option value="auto">Auto (Confirmed L2 / Logical)</option>
           <option value="confirmed">Confirmed L2 / Collector Links</option>
@@ -320,13 +434,22 @@ export function ConnectionMap({
         <button type="button" onClick={() => setZoom((z) => Math.max(0.35, z / 1.2))}>−</button>
         <span>{Math.round(zoom * 100)}%</span>
         <button type="button" onClick={() => setZoom((z) => Math.min(2.5, z * 1.2))}>+</button>
-        <button type="button" onClick={() => { setZoom(1); setPan({ x: 20, y: 20 }); }}>Reset</button>
+        <button
+          type="button"
+          onClick={() => {
+            setZoom(1);
+            setPan({ x: 20, y: 20 });
+            setNodeOffsets({});
+          }}
+        >
+          Reset
+        </button>
       </div>
 
       <p className="muted conn-map-subtitle">
         {usingConfirmed
-          ? `Confirmed L2 / collector links (${edges.length} connections, ${totalMatched} nodes)`
-          : `Logical subnet & role map (${totalMatched} nodes, ${edges.length} links — run L2/MikroTik collectors for physical port links)`}
+          ? `Confirmed L2 / collector links (${edges.length} of ${totalMatchingPool} links shown, ${totalMatched} nodes)`
+          : `Logical subnet & role map (showing ${totalMatched} of ${totalMatchingPool} matching devices — filter by subnet or search; run L2/MikroTik collectors for physical port links)`}
       </p>
 
       {nodes.length === 0 ? (
@@ -337,6 +460,7 @@ export function ConnectionMap({
           className={`topology-svg ${compact ? 'conn-map-compact' : ''}`}
           viewBox={`0 0 ${width} ${height}`}
           aria-label="Device connection map"
+          onWheel={onWheel}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -362,17 +486,26 @@ export function ConnectionMap({
               const cpx = (x1 + x2) / 2;
               const curveOffset = (edge.lane - 0.5) * 18;
               const path = `M ${x1} ${y1} C ${cpx} ${y1 + curveOffset}, ${cpx} ${y2 - curveOffset}, ${x2} ${y2}`;
+              const isRelated = selectedKey === edge.from || selectedKey === edge.to;
+              const showLabel = (edge.confirmed && edges.length <= 32) || isRelated;
+              const midX = (x1 + x2) / 2;
+              const midY = (y1 + y2) / 2;
               return (
                 <g key={edge.id}>
                   <title>{`${a.title} → ${b.title} (${edge.label})`}</title>
                   <path
                     d={path}
                     fill="none"
-                    stroke={edge.confirmed ? '#4ade80aa' : '#64748b88'}
-                    strokeWidth={edge.confirmed ? 2 : 1.4}
+                    stroke={edge.confirmed ? '#4ade80aa' : isRelated ? '#93c5fdcc' : '#64748b88'}
+                    strokeWidth={edge.confirmed || isRelated ? 2 : 1.4}
                     strokeDasharray={edge.confirmed ? undefined : '5 4'}
                     markerEnd={edge.confirmed ? 'url(#conn-arrow-confirmed)' : 'url(#conn-arrow)'}
                   />
+                  {showLabel && edge.label && (
+                    <text x={midX} y={midY - 5} textAnchor="middle" className="conn-edge-label">
+                      {edge.label.slice(0, 22)}
+                    </text>
+                  )}
                 </g>
               );
             })}
@@ -392,9 +525,13 @@ export function ConnectionMap({
                   tabIndex={0}
                   transform={`translate(${node.x} ${node.y})`}
                   aria-label={`${node.title} ${node.subtitle}`}
-                  onClick={() => {
-                    setSelectedKey(node.key);
-                    if (node.device && onSelectDevice) onSelectDevice(node.device);
+                  onPointerDown={(e) => onNodePointerDown(e, node.key)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedKey(node.key);
+                      if (node.device && onSelectDevice) onSelectDevice(node.device);
+                    }
                   }}
                 >
                   <title>{`${node.title}\n${node.subtitle}\n${node.meta}`}</title>

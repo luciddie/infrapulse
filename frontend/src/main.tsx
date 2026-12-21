@@ -63,6 +63,14 @@ function App(){
  const [pageSize,setPageSize]=useState(24);
  const [selected,setSelected]=useState<Device|null>(null);
  const [monitorDevice,setMonitorDevice]=useState<Device|null>(null);
+ const [siteInfo,setSiteInfo]=useState<{site_name?:string;deployment_profile?:string}|null>(null);
+ useEffect(()=>{
+  const c=new AbortController();
+  request<{site_name?:string;deployment_profile?:string}>('/api/system/info',key,c.signal)
+   .then(info=>{if(!c.signal.aborted&&info?.deployment_profile)setSiteInfo(info);})
+   .catch(()=>{});
+  return()=>c.abort();
+ },[key,revision]);
  useEffect(()=>{
   try{
    const nextHash=page==='Overview'?'':'#'+encodeURIComponent(page);
@@ -178,7 +186,7 @@ function App(){
   {title:'Monitoring & Health',items:[{label:'Monitoring',Icon:Activity},{label:'Diagnostics',Icon:Radar},{label:'Incidents',Icon:CircleAlert},{label:'Port Incidents',Icon:Shield},{label:'Conflicts',Icon:CircleAlert},{label:'Events',Icon:Activity}]},
   {title:'Network & Config',items:[{label:'VLAN Intelligence',Icon:Network},{label:'Configuration Backups',Icon:Server},{label:'Configuration Changes',Icon:Clock},{label:'Maintenance',Icon:Clock},{label:'Storage Management',Icon:Database},{label:'History',Icon:Clock}]},
   {title:'Fleet & Site',items:[{label:'Switches',Icon:Network},{label:'Access Points',Icon:Radar},{label:'IP Phones',Icon:Server},{label:'Televisions',Icon:Laptop},{label:'Hotel Rooms',Icon:Server},{label:'Reports',Icon:Database},{label:'Settings',Icon:Settings}]},
-] as const).map(group=><div key={group.title} className="nav-group"><div className="nav-group-label">{group.title}</div>{group.items.map(({label,Icon})=><button key={label} aria-current={page===label?'page':undefined} className={page===label?'active':''} onClick={()=>open(label)}><Icon size={18}/>{label}</button>)}</div>)}</nav>{authUser&&<div className="side-user"><div className="side-user-meta"><UserIcon size={18}/><div><strong>{authUser.display_name}</strong><small>@{authUser.username} · {authUser.role}</small></div></div><button type="button" className="side-logout" aria-label="Log out" onClick={()=>void handleLogout()}><LogOut size={16}/></button></div>}<div className="side-status"><i className={data?.ready?'dot good':'dot'}/><div><strong>{data?.ready?'API connected':loading?'Connecting...':'Not connected'}</strong><small>Infrastructure workspace</small></div></div></aside>
+] as const).map(group=><div key={group.title} className="nav-group"><div className="nav-group-label">{group.title}</div>{group.items.map(({label,Icon})=><button key={label} aria-current={page===label?'page':undefined} className={page===label?'active':''} onClick={()=>open(label)}><Icon size={18}/>{label}</button>)}</div>)}</nav>{authUser&&<div className="side-user"><div className="side-user-meta"><UserIcon size={18}/><div><strong>{authUser.display_name}</strong><small>@{authUser.username} · {authUser.role}</small></div></div><button type="button" className="side-logout" aria-label="Log out" onClick={()=>void handleLogout()}><LogOut size={16}/></button></div>}<div className="side-status"><i className={data?.ready?'dot good':'dot'}/><div><strong>{data?.ready?'API connected':loading?'Connecting...':'Not connected'}</strong><small>{siteInfo?.site_name||'Infrastructure workspace'}</small></div></div></aside>
  <main><header><label className="search"><Search size={18}/><input aria-label="Search all devices" maxLength={255} placeholder="Search devices, IP, vendors..." value={query} onChange={e=>{setQuery(e.target.value);setInventoryPage(0);setSelected(null);setPage('Devices')}}/></label><button className="icon-btn" aria-label="Refresh data" onClick={()=>{setInventoryPage(0);setRevision(n=>n+1)}}><RefreshCw size={18}/></button><button className="avatar" aria-label="Connection settings" onClick={()=>open('Settings')}><Shield size={18}/></button></header>
  {error&&<div role="alert" className="notice"><CircleAlert size={20}/><span>{error}. Check the local API connection or enter an API key in Settings.</span><button onClick={()=>open('Settings')}>Settings</button></div>}
  {loading&&<p role="status" className="muted">Connecting to infrastructure...</p>}

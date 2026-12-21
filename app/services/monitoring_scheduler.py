@@ -167,6 +167,10 @@ def evaluate_policy_once(db: Session, policy: MonitoringPolicy, now: datetime | 
 
 def run_scheduler_tick(db: Session, now: datetime | None = None) -> dict:
     ref = now or datetime.now(timezone.utc)
+    # Keep persisted agent status consistent when heartbeats go stale
+    for ag in db.scalars(select(NetworkAgent).where(NetworkAgent.status == "online")):
+        if not is_agent_available(ag, ref):
+            ag.status = "offline"
     recovered = agent_repo.recover_expired_jobs(db)
     policies = list(
         db.scalars(
