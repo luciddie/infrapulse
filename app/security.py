@@ -101,10 +101,28 @@ def require_api_key(
             "username": _user.username,
             "role": _user.role,
         }
+        if (
+            _user.role == "viewer"
+            and request.method not in _SAFE_HTTP_METHODS
+            and not request.url.path.startswith("/api/dashboard/layout")
+        ):
+            logger.warning("event=rbac_denied role=viewer method=%s path=%s", request.method, request.url.path)
+            raise HTTPException(status_code=403, detail="Viewer role is read-only")
         return
 
     logger.warning("event=api_auth_denied")
     raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
+def require_admin(request: Request) -> None:
+    """Enforce Administrator role when API authentication is enabled."""
+    if not settings.api_auth_enabled:
+        return
+    auth_user = getattr(request.state, "auth_user", None)
+    role = auth_user.get("role") if isinstance(auth_user, dict) else None
+    if role != "admin":
+        logger.warning("event=rbac_admin_denied role=%s path=%s", role, request.url.path)
+        raise HTTPException(status_code=403, detail="Administrator role required")
 
 
 class NetworkPolicyError(ValueError):

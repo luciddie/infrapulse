@@ -28,13 +28,14 @@ from app.api.monitoring_policies import router as monitoring_policies_router
 from app.api.analytics import router as analytics_router
 from app.api.dashboard import router as dashboard_router
 from app.api.reports import router as reports_router
+from app.api.users import router as users_router
 from app.api.integrations_sdk import router as integrations_sdk_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
 from app.api.metrics import router as metrics_router
 
 from app.config import settings
-from app.security import rate_limiter, require_api_key
+from app.security import rate_limiter, require_admin, require_api_key
 from app.database import check_database
 from app.metrics import MONITORING_ENABLED, MONITORING_INTERVAL_SECONDS
 from app.services.scheduler import scheduler
@@ -121,6 +122,7 @@ app.include_router(monitoring_policies_router, dependencies=[Depends(require_api
 app.include_router(analytics_router, dependencies=[Depends(require_api_key)])
 app.include_router(dashboard_router, dependencies=[Depends(require_api_key)])
 app.include_router(reports_router, dependencies=[Depends(require_api_key)])
+app.include_router(users_router, dependencies=[Depends(require_api_key), Depends(require_admin)])
 app.include_router(integrations_sdk_router, dependencies=[Depends(require_api_key)])
 app.include_router(agent_runtime_router)
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
