@@ -133,7 +133,7 @@ test('v2.2.0 SLA & Availability Analytics renders KPIs, groups, data quality, an
   await page.route('**/ready', (route) => route.fulfill({ json: { status: 'ready' } }));
 
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Monitoring' }).click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Monitoring', exact: true }).click();
   await page.getByRole('button', { name: 'SLA & Availability' }).click();
   await expect(page.getByRole('heading', { name: 'Availability & SLA Analytics' })).toBeVisible();
   await expect(page.getByText('99.95%').first()).toBeVisible();

@@ -79,15 +79,38 @@ test('v2.2.0-rc.2 UX polish: sidebar collapse, devices table & facets, tabbed in
   // Compact sidebar toggle
   await page.getByRole('button', { name: 'Compact sidebar' }).click();
   await expect(page.locator('.shell.compact')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Toggle navigation' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Workspace navigation' });
+  await expect(drawer.getByRole('button', { name: 'Overview', exact: true })).toBeVisible();
+  await drawer.getByRole('textbox', { name: 'Find a section' }).fill('nonexistent');
+  await expect(drawer.getByText('No matching sections.')).toBeVisible();
+  await drawer.getByRole('textbox', { name: 'Find a section' }).fill('reports');
+  await expect(drawer.getByRole('button', { name: 'Reports', exact: true })).toBeVisible();
+  await drawer.getByRole('button', { name: 'Reports', exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Toggle navigation' })).toBeFocused();
+  await page.getByRole('button', { name: 'Toggle navigation' }).click();
+  await drawer.getByRole('button', { name: 'Devices', exact: true }).click();
+  await expect(page.getByLabel('Filter device vendor')).toBeHidden();
+  await page.getByRole('button', { name: 'Show filters' }).click();
+  await expect(page.getByLabel('Filter device vendor')).toBeVisible();
+  await page.getByRole('button', { name: 'Hide filters' }).click();
+  await expect(page.getByLabel('Filter device vendor')).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   await expect(page.locator('.shell.compact')).toHaveCount(0);
 
   // Devices facets + Table/Cards view + Tabbed Inspector
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Devices', exact: true }).click();
   await expect(page.getByLabel('Filter device vendor')).toContainText('MikroTik');
+  await page.getByRole('checkbox', { name: 'Select 192.0.2.1' }).check();
+  await expect(page.getByText('Selected: 1')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Device details' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear selection' }).click();
   await page.getByRole('button', { name: 'Table' }).click();
   await expect(page.locator('table.data-table')).toBeVisible();
-  await page.getByRole('row', { name: /Core Gateway/ }).click();
+  await page.getByRole('button', { name: 'Core Gateway', exact: true }).press('Enter');
 
   const inspector = page.getByRole('region', { name: 'Device details' });
   await expect(inspector).toBeVisible();

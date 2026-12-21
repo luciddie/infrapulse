@@ -135,7 +135,7 @@ test('v2.0.0 monitoring policies, data freshness, and agent job lifecycle column
   await page.route('**/ready', (route) => route.fulfill({ json: { status: 'ready', database: 'connected' } }));
 
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Monitoring' }).click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Monitoring', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Monitoring Policies & Queue Status' })).toBeVisible();
   await expect(page.getByText('Core 60s').first()).toBeVisible();
   await expect(page.getByText('Queued: 1 · Running: 1 · Failed: 1')).toBeVisible();

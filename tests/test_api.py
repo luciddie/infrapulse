@@ -323,6 +323,9 @@ def test_inventory_export_and_summary():
         device = upsert_device(db, {"ip": "192.0.2.90", "hostname": "=1+1"})
         device.location = "Test room"
         device.notes = "line 1\nline 2"
+        device.vendor = "MikroTik"
+        device.category = "Router"
+        device.site = "Lab Site"
         other = upsert_device(db, {"ip": "192.0.2.91"})
         other.status = "offline"
     assert client.get("/api/devices/summary").json() == {
@@ -338,6 +341,11 @@ def test_inventory_export_and_summary():
     assert len(rows) == 1
     assert rows[0]["hostname"] == "'=1+1"
     assert rows[0]["notes"] == "line 1\nline 2"
+    for key, value in (("vendor", "MikroTik"), ("category", "Router"), ("site", "Lab Site")):
+        filtered = client.get("/api/devices/export", params={"format": "json", key: value})
+        assert filtered.status_code == 200
+        assert filtered.json()["total"] == 1
+        assert filtered.json()["devices"][0]["ip_address"] == "192.0.2.90"
     assert client.get("/api/devices/export", params={"format": "xml"}).status_code == 422
 
 

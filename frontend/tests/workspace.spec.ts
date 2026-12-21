@@ -235,17 +235,24 @@ test('saved profile applies discovery settings without starting a scan',async({p
 
 
 test('inventory export includes active filters and downloads CSV',async({page})=>{
+ await page.route('**/api/devices/facets',r=>r.fulfill({json:{vendors:['MikroTik'],categories:['Router'],sites:['Lab Site']}}));
  await page.route('**/api/devices/export?*',r=>{
   const params=new URL(r.request().url()).searchParams;
   expect(params.get('format')).toBe('csv');
   expect(params.get('status')).toBe('online');
   expect(params.get('q')).toBe('lab');
+  expect(params.get('vendor')).toBe('MikroTik');
+  expect(params.get('category')).toBe('Router');
+  expect(params.get('site')).toBe('Lab Site');
   return r.fulfill({contentType:'text/csv',body:'id,hostname\n1,lab-router\n'});
  });
  await page.goto('/');
  await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
  await page.getByRole('textbox',{name:'Search all devices'}).fill('lab');
  await page.getByLabel('Filter device status').selectOption('online');
+ await page.getByLabel('Filter device vendor').selectOption('MikroTik');
+ await page.getByLabel('Filter device category').selectOption('Router');
+ await page.getByLabel('Filter device site').selectOption('Lab Site');
  const downloaded=page.waitForEvent('download');
  await page.getByRole('button',{name:'Export CSV',exact:true}).click();
  expect((await downloaded).suggestedFilename()).toBe('infrapulse-devices.csv');
