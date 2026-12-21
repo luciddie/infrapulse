@@ -133,4 +133,15 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 .freshness-tile{background:#ffffff07;border:1px solid #ffffff0e;border-radius:12px;padding:10px 12px;display:grid;gap:2px}
 .freshness-tile strong{font-size:18px;font-variant-numeric:tabular-nums}
 .freshness-tile small{font-size:11px;color:#a1a1aa}
+.monitoring-policies{display:grid;gap:16px}
+.monitoring-form-grid{max-width:none;margin:16px 0}
+.monitoring-form-grid h3{margin:0 0 12px;font-size:15px}
+.monitoring-fields-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.monitoring-fields-grid label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#a1a1aa}
+.monitoring-fields-grid select,.monitoring-fields-grid input{margin:0;width:100%;background:#09090b;border:1px solid #ffffff22;padding:10px;border-radius:10px;color:inherit}
+.freshness-state-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:14px 0}
+.freshness-filter-btn{text-align:left;justify-items:start;width:100%;cursor:pointer}
+.freshness-filter-btn.active{border-color:#8dd47e88;background:#8dd47e14}
+@media(max-width:1100px){.freshness-state-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.freshness-state-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.actions-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.mobile-nav-btn{display:inline-flex}aside nav{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:6px;scrollbar-width:thin}aside nav button{flex:0 0 auto;white-space:nowrap;padding:8px 12px;font-size:12px}aside.open nav{flex-wrap:wrap;overflow-x:visible}aside.open .nav-group{display:grid;width:100%}aside.open .nav-group-label{display:block}}
