@@ -18,7 +18,7 @@ from app.models.topology import NeighborObservation, NetworkInterface
 from app.repositories.devices import upsert_device
 from app.services.incident_manager import process_health_check
 from app.services.mikrotik_correlation import correlate_mikrotik_observations
-from app.services.monitoring_scheduler import AgentMonitoringScheduler
+from app.services.monitoring_scheduler import compute_monitoring_freshness
 from app.services.switch_correlation import correlate_switch_observations
 
 
@@ -283,8 +283,7 @@ def seed_topology_lab_scenario(db: Session) -> dict:
     process_health_check(db, created["192.0.2.11"].id, "no_response")
     process_health_check(db, created["192.0.2.50"].id, "no_response")
 
-    sched = AgentMonitoringScheduler()
-    freshness = sched.compute_monitoring_freshness(db, limit=50)
+    freshness = compute_monitoring_freshness(db, limit=50)
     db.commit()
 
     return {
