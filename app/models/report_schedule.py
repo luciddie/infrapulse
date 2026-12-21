@@ -1,0 +1,33 @@
+"""Scheduled periodic reports model."""
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database import Base
+
+
+class ReportSchedule(Base):
+    __tablename__ = "report_schedules"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(120))
+    report_type: Mapped[str] = mapped_column(String(32))
+    export_format: Mapped[str] = mapped_column(String(16), default="csv")
+    cadence: Mapped[str] = mapped_column(String(16), default="weekly")
+    window: Mapped[str] = mapped_column(String(16), default="7d")
+    sla_target_pct: Mapped[float] = mapped_column(Float, default=99.9)
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("device_groups.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    recipient_channel: Mapped[str] = mapped_column(String(32), default="archive")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
