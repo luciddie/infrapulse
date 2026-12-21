@@ -317,16 +317,6 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             style={{ background: '#09090b', border: '1px solid #ffffff22', padding: 10, borderRadius: 10 }}
           />
         </label>
-        <label>
-          Operator note (for Ack / Resolve)
-          <input
-            aria-label="Operator note"
-            placeholder="Investigating uplink..."
-            value={noteInput}
-            onChange={(e) => setNoteInput(e.target.value)}
-            style={{ background: '#09090b', border: '1px solid #ffffff22', padding: 10, borderRadius: 10 }}
-          />
-        </label>
         <button type="button" onClick={() => setLocalRev((n) => n + 1)}>
           <RefreshCw size={15} /> Refresh
         </button>
@@ -338,6 +328,16 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             <h2>Device Incidents ({visibleIncidents.length})</h2>
             <p>Deduplicated availability incidents with operator workflow</p>
           </div>
+          <label style={{ minWidth: 260 }}>
+            <small style={{ marginBottom: 4 }}>Operator note (for Ack / Resolve)</small>
+            <input
+              aria-label="Operator note"
+              placeholder="Investigating uplink..."
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              style={{ background: '#09090b', border: '1px solid #ffffff22', padding: '8px 10px', borderRadius: 10 }}
+            />
+          </label>
         </div>
         {busy && visibleIncidents.length === 0 ? (
           <p role="status">Loading incidents...</p>
@@ -387,20 +387,22 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
                       {inc.operator_notes ? ` — ${inc.operator_notes}` : ''}
                     </td>
                     <td>{new Date(inc.started_at).toLocaleString()}</td>
-                    <td className="actions">
-                      {inc.status === 'open' && !inc.acknowledged_at && (
-                        <button type="button" onClick={() => void runOperatorAction(inc.id, 'acknowledge')}>
-                          Acknowledge
+                    <td>
+                      <div className="table-actions">
+                        {inc.status === 'open' && !inc.acknowledged_at && (
+                          <button type="button" onClick={() => void runOperatorAction(inc.id, 'acknowledge')}>
+                            Acknowledge
+                          </button>
+                        )}
+                        {inc.status === 'open' && (
+                          <button type="button" onClick={() => void runOperatorAction(inc.id, 'resolve')}>
+                            Resolve
+                          </button>
+                        )}
+                        <button type="button" onClick={() => void loadHistory(inc.id)}>
+                          <History size={14} /> History
                         </button>
-                      )}
-                      {inc.status === 'open' && (
-                        <button type="button" onClick={() => void runOperatorAction(inc.id, 'resolve')}>
-                          Resolve
-                        </button>
-                      )}
-                      <button type="button" onClick={() => void loadHistory(inc.id)}>
-                        <History size={14} /> History
-                      </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

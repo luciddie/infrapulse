@@ -213,11 +213,19 @@ export function AdvancedDashboard({
         <div className="panel" style={{ marginBottom: 14 }}>
           <strong style={{ fontSize: 13 }}>Add widget</strong>
           <div className="actions" style={{ marginTop: 10 }}>
-            {catalog.map((c) => (
-              <button key={c.type} type="button" onClick={() => addWidget(c)}>
-                <Plus size={14} /> {c.title}
-              </button>
-            ))}
+            {catalog.map((c) => {
+              const alreadyAdded = widgets.some((w) => w.type === c.type);
+              return (
+                <button
+                  key={c.type}
+                  type="button"
+                  disabled={alreadyAdded}
+                  onClick={() => addWidget(c)}
+                >
+                  <Plus size={14} /> {c.title}{alreadyAdded ? ' (Added)' : ''}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -291,7 +299,15 @@ export function AdvancedDashboard({
             {w.type === 'agents_integrations' && data && (
               <div className="freshness-mini-grid">
                 <div className="freshness-tile">
-                  <strong className="green">
+                  <strong
+                    className={
+                      data.agents_integrations.total_agents === 0
+                        ? ''
+                        : data.agents_integrations.online_agents === data.agents_integrations.total_agents
+                          ? 'green'
+                          : 'red'
+                    }
+                  >
                     {data.agents_integrations.online_agents}/{data.agents_integrations.total_agents}
                   </strong>
                   <small>Agents online</small>
@@ -345,23 +361,28 @@ export function AdvancedDashboard({
                   <p className="empty">No 24h latency samples recorded yet.</p>
                 ) : (
                   <>
-                    <div className="perf-bar-chart" role="img" aria-label="24h average latency trend">
-                      {data.performance_latency.points.map((pt) => {
-                        const lat = pt.avg_latency_ms ?? 0;
-                        const pct = Math.max(8, Math.round((lat / maxLatency) * 100));
-                        return (
-                          <div
-                            key={pt.hour_start}
-                            className="perf-bar-col"
-                            title={`${new Date(pt.hour_start).toLocaleTimeString()}: ${lat.toFixed(1)} ms (${pt.sample_count} samples)`}
-                          >
-                            <div className="perf-bar" style={{ height: `${pct}%` }} />
-                          </div>
-                        );
-                      })}
+                    <div className="perf-chart-wrap">
+                      <div className="perf-y-axis">
+                        <span>{maxLatency.toFixed(0)} ms</span>
+                        <span>{(maxLatency / 2).toFixed(0)} ms</span>
+                        <span>0 ms</span>
+                      </div>
+                      <div className="perf-bar-chart" role="img" aria-label="24h average latency trend">
+                        {data.performance_latency.points.map((pt) => {
+                          const lat = pt.avg_latency_ms ?? 0;
+                          const pct = Math.max(8, Math.round((lat / maxLatency) * 100));
+                          const label = `${new Date(pt.hour_start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${lat.toFixed(1)} ms (${pt.sample_count} samples, ${pt.packet_loss_pct ?? 0}% loss)`;
+                          return (
+                            <div key={pt.hour_start} className="perf-bar-col" title={label}>
+                              <div className="perf-bar" style={{ height: `${pct}%` }} />
+                              <span className="perf-tooltip">{label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                     <small style={{ marginTop: 8 }}>
-                      {data.performance_latency.total_samples} samples across {data.performance_latency.points.length} hourly buckets (peak {maxLatency.toFixed(1)} ms)
+                      {data.performance_latency.total_samples} samples across {data.performance_latency.points.length} hourly bucket(s) (peak {maxLatency.toFixed(1)} ms)
                     </small>
                   </>
                 )}

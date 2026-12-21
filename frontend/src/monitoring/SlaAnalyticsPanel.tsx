@@ -111,10 +111,13 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
 
   useEffect(() => {
     const c = new AbortController();
-    fetch('/api/asset-groups', { signal: c.signal, headers, cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : []))
+    fetch('/api/groups', { signal: c.signal, headers, cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
       .then((x) => {
-        if (!c.signal.aborted && Array.isArray(x)) setGroups(x);
+        if (!c.signal.aborted && x) {
+          const list = Array.isArray(x) ? x : Array.isArray(x.groups) ? x.groups : [];
+          setGroups(list);
+        }
       })
       .catch(() => {});
     return () => c.abort();
@@ -289,7 +292,7 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
 
       {data && (
         <>
-          <div className="metrics" style={{ marginTop: 16 }}>
+          <div className="sla-kpi-grid" style={{ marginTop: 16 }}>
             <article className="metric panel">
               <div className="metric-icon green">
                 <CheckCircle2 size={20} />

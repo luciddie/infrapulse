@@ -54,6 +54,7 @@ test('topology error, refresh and mobile layout',async({page})=>{
  await page.route('**/api/topology/graph?*',r=>failed?r.fulfill({status:413,json:{}}):r.fulfill({json:{total:0,limit:100,offset:0,observed_at:stamp,nodes:[],links:[]}}));
  await page.setViewportSize({width:390,height:844});
  await page.goto('/');
+ await page.getByRole('button',{name:'Toggle navigation'}).click();
  await page.getByRole('navigation').getByRole('button',{name:'Topology',exact:true}).click();
  await expect(page.getByText('Topology exceeds the server projection limit')).toBeVisible();
  failed=false;

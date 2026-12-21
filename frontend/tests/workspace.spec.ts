@@ -205,6 +205,7 @@ test('device audit history shows before and after values with pagination',async(
  await page.goto('/');
  await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
  await page.getByRole('button',{name:/lab-router/}).click();
+ await page.getByRole('tab',{name:'History'}).click();
  await page.getByRole('button',{name:'Show change history'}).click();
  await expect(page.getByText('Before: Lab A',{exact:true})).toBeVisible();
  await expect(page.getByText('After: Server room',{exact:true})).toBeVisible();
@@ -310,6 +311,7 @@ test('network events filter and device IP history',async({page})=>{
  await expect(page.getByText('No events on this page.')).toBeVisible();
  await nav.getByRole('button',{name:'Devices',exact:true}).click();
  await page.getByRole('button',{name:/lab-router/}).click();
+ await page.getByRole('tab',{name:'History'}).click();
  await page.getByRole('button',{name:'Show network history'}).click();
  await expect(page.getByText('192.0.2.17 (current)',{exact:true})).toBeVisible();
  await expect(page.getByRole('article').getByText('IP CHANGED',{exact:true})).toBeVisible();

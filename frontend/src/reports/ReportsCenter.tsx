@@ -48,6 +48,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
   const [schedCadence, setSchedCadence] = useState<'daily' | 'weekly' | 'monthly'>('weekly');
   const [schedBusy, setSchedBusy] = useState(false);
   const [schedMsg, setSchedMsg] = useState('');
+  const [runs, setRuns] = useState<Array<{ id: number; schedule_id: number | null; report_type: string; export_format: string; status: string; row_count: number; error: string | null; generated_at: string | null }>>([]);
   const [tick, setTick] = useState(0);
 
   const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
@@ -97,12 +98,14 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
 
   useEffect(() => {
     const c = new AbortController();
-    fetch('/api/reports/schedules', { signal: c.signal, headers, cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (!c.signal.aborted && res && Array.isArray(res.schedules)) {
-          setSchedules(res.schedules);
-        }
+    Promise.all([
+      fetch('/api/reports/schedules', { signal: c.signal, headers, cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/reports/runs?limit=20', { signal: c.signal, headers, cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([schedRes, runsRes]) => {
+        if (c.signal.aborted) return;
+        if (schedRes && Array.isArray(schedRes.schedules)) setSchedules(schedRes.schedules);
+        if (runsRes && Array.isArray(runsRes.runs)) setRuns(runsRes.runs);
       })
       .catch(() => {});
     return () => c.abort();
@@ -252,17 +255,19 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
               <option value="resolved">Resolved (Incidents)</option>
             </select>
           </label>
-          <label>
-            SLA Target (%)
-            <input
-              type="number"
-              min={50}
-              max={100}
-              step={0.1}
-              value={slaTarget}
-              onChange={(e) => setSlaTarget(Number(e.target.value))}
-            />
-          </label>
+          {(reportType === 'sla' || reportType === 'availability') && (
+            <label>
+              SLA Target (%)
+              <input
+                type="number"
+                min={50}
+                max={100}
+                step={0.1}
+                value={slaTarget}
+                onChange={(e) => setSlaTarget(Number(e.target.value))}
+              />
+            </label>
+          )}
           <label>
             Search
             <input
@@ -426,6 +431,51 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
                         </button>
                       </div>
                     </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="panel workspace-table" style={{ marginTop: 16 }}>
+        <div className="panel-head">
+          <div>
+            <h2>Report Generation History</h2>
+            <p>Recent scheduled and manual report executions</p>
+          </div>
+        </div>
+        <div className="table-scroll" style={{ marginTop: 12 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th>Type</th>
+                <th>Format</th>
+                <th>Status</th>
+                <th>Rows</th>
+                <th>Generated</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.length === 0 ? (
+                <tr>
+                  <td colSpan={6}>No report executions recorded yet.</td>
+                </tr>
+              ) : (
+                runs.map((r) => (
+                  <tr key={r.id}>
+                    <td>#{r.id}</td>
+                    <td>{r.report_type}</td>
+                    <td>{r.export_format.toUpperCase()}</td>
+                    <td>
+                      <span className={`status-pill ${r.status === 'completed' ? 'online' : 'offline'}`}>
+                        {r.status}
+                      </span>
+                    </td>
+                    <td>{r.row_count}</td>
+                    <td>{r.generated_at ? new Date(r.generated_at).toLocaleString() : '-'}</td>
                   </tr>
                 ))
               )}
