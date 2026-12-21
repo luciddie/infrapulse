@@ -11,7 +11,7 @@ from app.models.device import Device
 from app.models.hotel import HotelRoom, HotelRoomAssignment
 from app.models.incident import Incident
 from app.models.network_agent import NetworkAgent
-from app.models.topology import NeighborObservation
+from app.models.topology import NeighborObservation, NetworkInterface
 from app.security import NetworkPolicyError, enforce_network_policy
 import json
 from app import __version__
@@ -267,24 +267,34 @@ def physical_topology_chains(db: Session = Depends(get_db)):
         )
     )
     devices_by_id = {d.id: d for d in db.scalars(select(Device))}
+    interfaces_by_id = {iface.id: iface for iface in db.scalars(select(NetworkInterface))}
     chains: list[dict] = []
 
     for obs in observations:
-        local_dev = devices_by_id.get(obs.device_id)
+        local_iface = interfaces_by_id.get(obs.local_interface_id)
+        local_dev = devices_by_id.get(local_iface.device_id) if local_iface else None
         remote_dev = devices_by_id.get(obs.remote_device_id) if obs.remote_device_id else None
         chains.append(
             {
-                "source_node": local_dev.ip_address if local_dev else str(obs.device_id),
+                "source_node": (
+                    local_dev.ip_address
+                    if local_dev
+                    else (local_iface.name if local_iface else str(obs.local_interface_id))
+                ),
                 "source_category": local_dev.category if local_dev else None,
-                "target_node": remote_dev.ip_address if remote_dev else (obs.remote_system_name or obs.remote_chassis_id),
+                "target_node": (
+                    remote_dev.ip_address
+                    if remote_dev
+                    else (obs.remote_management_address or obs.remote_system_name or obs.remote_chassis_id)
+                ),
                 "target_category": remote_dev.category if remote_dev else None,
-                "switch_port": obs.local_interface_name,
+                "switch_port": local_iface.name if local_iface else obs.remote_port_id,
                 "vlan": None,
                 "source": obs.protocol,
-                "confidence": obs.confidence,
+                "confidence": 0.95 if obs.remote_device_id else 0.7,
                 "verification_status": "verified" if obs.remote_device_id else "inferred",
-                "first_seen": obs.observed_at.isoformat() if obs.observed_at else None,
-                "last_seen": obs.observed_at.isoformat() if obs.observed_at else None,
+                "first_seen": obs.first_seen.isoformat() if obs.first_seen else None,
+                "last_seen": obs.last_seen.isoformat() if obs.last_seen else None,
             }
         )
 

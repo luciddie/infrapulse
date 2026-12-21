@@ -70,13 +70,15 @@ function App(){
  const [mobileNavOpen,setMobileNavOpen]=useState(false);
  const [freshness,setFreshness]=useState<FreshnessSummary|null>(null);
  const [siteInfo,setSiteInfo]=useState<{site_name?:string;deployment_profile?:string}|null>(null);
+ const canFetchApp=!authChecking&&!backendUnavailable&&(!apiAuthEnabled||Boolean(authUser)||Boolean(key));
  useEffect(()=>{
+  if(!canFetchApp)return;
   const c=new AbortController();
   request<{site_name?:string;deployment_profile?:string}>('/api/system/info',key,c.signal)
    .then(info=>{if(!c.signal.aborted&&info?.deployment_profile)setSiteInfo(info);})
    .catch(()=>{});
   return()=>c.abort();
- },[key,revision]);
+ },[key,revision,canFetchApp]);
  useEffect(()=>{
   try{
    const nextHash=page==='Overview'?'':'#'+encodeURIComponent(page);
@@ -145,20 +147,20 @@ function App(){
    const x=await response.json();if(typeof x.scan_id!=='string'||!x.scan_id){setUncertain(true);throw Error('Scan outcome unknown. Check History before trying again.');}setScanId(x.scan_id);
   }catch(e){if(e instanceof Error&&e.message.startsWith('Scan ')){setScanError(e.message);}else{setUncertain(true);setScanError('Scan outcome unknown. Check History before trying again.');}}finally{setSubmitting(false)}
  }
- useEffect(()=>{const c=new AbortController();setLoading(true);setError('');setData(null);
+ useEffect(()=>{if(!canFetchApp){setLoading(false);return;}const c=new AbortController();setLoading(true);setError('');setData(null);
  Promise.all([request<Inventory>('/api/devices?limit=500&sort=last_seen&direction=desc',key,c.signal),request<{status:string}>('/ready',key,c.signal),request<Summary>('/api/devices/summary',key,c.signal).catch(()=>null)])
  .then(([inventory,ready,summary])=>{if(!c.signal.aborted)setData({inventory,ready:ready.status==='ready',summary});})
  .catch(e=>{if(!c.signal.aborted)setError(String(e.message));})
- .finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,revision]);
+ .finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,revision,canFetchApp]);
  useEffect(()=>{
-  if(page!=='Overview')return;
+  if(page!=='Overview'||!canFetchApp)return;
   const c=new AbortController();
   fetch('/api/monitoring-policies/freshness?limit=500',{signal:AbortSignal.any([c.signal,AbortSignal.timeout(3000)]),headers:key?{'X-API-Key':key}:{},cache:'no-store'})
    .then(r=>r.ok?r.json() as Promise<FreshnessSummary>:null)
    .then(x=>{if(!c.signal.aborted&&x&&Array.isArray(x.devices)&&x.queue)setFreshness(x);else if(!c.signal.aborted)setFreshness(null);})
    .catch(()=>{if(!c.signal.aborted)setFreshness(null);});
   return()=>c.abort();
- },[page,key,revision]);
+ },[page,key,revision,canFetchApp]);
  const devices=data?.inventory.devices??[];
  const complete=data!==null&&(data.summary!==null||data.inventory.total===devices.length);
  const online=data?.summary?.online??devices.filter(d=>d.status==='online').length;
@@ -195,7 +197,7 @@ function App(){
  if(apiAuthEnabled&&!authUser&&!key){
   return <AuthGate needsSetup={needsSetup} setupRequiresToken={setupRequiresToken} notice={authNotice} onAuthenticated={res=>{setNeedsSetup(false);setSetupRequiresToken(false);setAuthUser(res.user);setSessionExpiresAt(res.session_expires_at);setSessionRememberMe(res.remember_me);setAuthNotice('');setRevision(n=>n+1);}}/>;
  }
- return <div className="shell"><aside className={mobileNavOpen?'open':''}><div className="brand"><div className="mark"><Activity size={26}/></div><div><strong>InfraPulse</strong><small>Infrastructure Intelligence</small></div></div><nav aria-label="Main navigation">{([
+ return <div className="shell"><aside className={mobileNavOpen?'open':''}><div className="brand"><div className="mark"><Activity size={26}/></div><div><strong>InfraPulse</strong><small>Infrastructure Intelligence</small></div>{mobileNavOpen&&<button type="button" className="icon-btn mobile-nav-close" aria-label="Close navigation" onClick={()=>setMobileNavOpen(false)}><X size={18}/></button>}</div><nav aria-label="Main navigation">{([
   {title:'Core',items:[{label:'Overview',Icon:LayoutDashboard},{label:'Operations',Icon:Activity},{label:'Topology',Icon:Network},{label:'Devices',Icon:Server},{label:'Assets',Icon:Server}]},
   {title:'Discovery & Agents',items:[{label:'Discovery',Icon:Radar},{label:'Network Agents',Icon:Laptop},{label:'Integrations',Icon:Network}]},
   {title:'Monitoring & Health',items:[{label:'Monitoring',Icon:Activity},{label:'Diagnostics',Icon:Radar},{label:'Incidents',Icon:CircleAlert},{label:'Port Incidents',Icon:Shield},{label:'Conflicts',Icon:CircleAlert},{label:'Events',Icon:Activity}]},
