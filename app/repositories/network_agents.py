@@ -35,6 +35,12 @@ def effective_agent_status(agent: NetworkAgent, now: datetime | None = None) -> 
 
 
 def serialize_agent(agent: NetworkAgent, now: datetime | None = None) -> dict:
+    ref = now or datetime.now(timezone.utc)
+    age_seconds = (
+        max(0, int((ref - agent.last_heartbeat_at).total_seconds()))
+        if agent.last_heartbeat_at
+        else None
+    )
     return {
         "id": agent.id,
         "agent_uid": str(agent.agent_uid),
@@ -42,7 +48,8 @@ def serialize_agent(agent: NetworkAgent, now: datetime | None = None) -> dict:
         "hostname": agent.hostname,
         "platform": agent.platform,
         "agent_version": agent.agent_version,
-        "status": effective_agent_status(agent, now=now),
+        "status": effective_agent_status(agent, now=ref),
+        "heartbeat_age_seconds": age_seconds,
         "allowed_cidrs": agent.allowed_cidrs,
         "interfaces": agent.interfaces_json or [],
         "active_interface": agent.active_interface_json,
