@@ -369,8 +369,9 @@ def _get_windows_interfaces() -> list[dict]:
 def verify_route_for_cidr(
     cidr: str,
     interface_ip: str | None = None,
+    allowed_vpn_interfaces: set[str] | list[str] | tuple[str, ...] | None = None,
 ) -> dict:
-    """Verify the OS routing path for target CIDR does not traverse a VPN/virtual adapter."""
+    """Verify the OS routing path for target CIDR does not traverse an unapproved VPN/virtual adapter."""
     network = ipaddress.IPv4Network(cidr, strict=False)
     if network.is_loopback:
         return {
@@ -444,7 +445,13 @@ def verify_route_for_cidr(
 
     alias = info.get("interface_alias")
     desc = info.get("description")
-    if is_virtual_or_vpn_interface(alias, desc) or not info.get("physical", False):
+    allowed_vpn = {
+        str(item).strip().casefold()
+        for item in (allowed_vpn_interfaces or ())
+        if str(item).strip()
+    }
+    vpn_allowed = bool(alias and alias.strip().casefold() in allowed_vpn)
+    if (is_virtual_or_vpn_interface(alias, desc) or not info.get("physical", False)) and not vpn_allowed:
         return {
             "ok": False,
             "interface_index": info.get("interface_index"),
@@ -453,7 +460,7 @@ def verify_route_for_cidr(
             "reason": f"Route for {cidr} resolves through virtual/VPN adapter '{alias}'",
         }
 
-    if interface_ip and info.get("source_ip") and info["source_ip"] != interface_ip:
+    if not vpn_allowed and interface_ip and info.get("source_ip") and info["source_ip"] != interface_ip:
         return {
             "ok": False,
             "interface_index": info.get("interface_index"),

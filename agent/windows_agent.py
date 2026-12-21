@@ -64,7 +64,7 @@ def acquire_single_instance_lock(lock_path: Path | None = None):
     fh.write(str(os.getpid()))
     fh.flush()
     return fh
-AGENT_VERSION = "1.9.0"
+AGENT_VERSION = "2.0.1"
 logger = logging.getLogger("infrapulse.windows_agent")
 
 
@@ -255,10 +255,28 @@ def execute_collector_job(client: AgentClient, job: dict) -> None:
     )
 
 
+def parse_allowed_vpn_interfaces(raw_values: list[str] | None = None, env_value: str | None = None) -> list[str]:
+    """Parse explicit admin VPN interface allowlist from CLI flags and/or env var."""
+    items: list[str] = []
+    for raw in raw_values or []:
+        for part in str(raw).split(","):
+            name = part.strip()
+            if name and name not in items:
+                items.append(name)
+    if env_value:
+        for part in str(env_value).split(","):
+            name = part.strip()
+            if name and name not in items:
+                items.append(name)
+    return items
+
+
 def execute_scan_job(
     client: AgentClient,
     job: dict,
     interfaces: list[dict],
+    *,
+    allowed_vpn_interfaces: list[str] | None = None,
 ) -> None:
     job_uid = job["job_uid"]
     lease_token = job.get("lease_token")
@@ -273,7 +291,7 @@ def execute_scan_job(
         target_cidr=target_cidr,
         preferred_ip=job.get("interface_ip"),
     )
-    if selected is None:
+    if selected is None and not allowed_vpn_interfaces:
         client.post_json(
             f"/api/agent-runtime/jobs/{job_uid}/results",
             {
@@ -286,7 +304,11 @@ def execute_scan_job(
         )
         return
 
-    route_check = verify_route_for_cidr(target_cidr, interface_ip=selected["ip"])
+    route_check = verify_route_for_cidr(
+        target_cidr,
+        interface_ip=selected["ip"] if selected is not None else None,
+        allowed_vpn_interfaces=allowed_vpn_interfaces,
+    )
     if not route_check.get("ok"):
         client.post_json(
             f"/api/agent-runtime/jobs/{job_uid}/results",
@@ -492,6 +514,7 @@ def run_agent_loop(
     poll_interval: float = 5.0,
     heartbeat_interval: float = 20.0,
     once: bool = False,
+    allowed_vpn_interfaces: list[str] | None = None,
 ) -> None:
     client = AgentClient(server_url=server_url, token=token)
     last_hb = 0.0
@@ -512,7 +535,12 @@ def run_agent_loop(
                     execute_collector_job(client, job)
                 else:
                     interfaces = get_interfaces()
-                    execute_scan_job(client, job, interfaces)
+                    execute_scan_job(
+                        client,
+                        job,
+                        interfaces,
+                        allowed_vpn_interfaces=allowed_vpn_interfaces,
+                    )
                 last_hb = 0.0
         except Exception as exc:
             logger.warning("Agent cycle error: %s", exc)
@@ -542,7 +570,18 @@ def main() -> None:
     parser.add_argument("--poll-interval", type=float, default=5.0)
     parser.add_argument("--heartbeat-interval", type=float, default=20.0)
     parser.add_argument("--once", action="store_true", help="Run a single heartbeat+claim cycle")
+    parser.add_argument(
+        "--allow-vpn-interface",
+        action="append",
+        default=[],
+        help="Explicitly allow OS route through a named admin VPN adapter (repeatable or comma-separated)",
+    )
     args = parser.parse_args()
+
+    allowed_vpn_interfaces = parse_allowed_vpn_interfaces(
+        args.allow_vpn_interface,
+        os.environ.get("INFRAPULSE_ALLOWED_VPN_INTERFACES", ""),
+    )
 
     if not args.token:
         parser.error("Provide --token or set INFRAPULSE_AGENT_TOKEN")
@@ -558,6 +597,7 @@ def main() -> None:
             poll_interval=args.poll_interval,
             heartbeat_interval=args.heartbeat_interval,
             once=args.once,
+            allowed_vpn_interfaces=allowed_vpn_interfaces,
         )
     finally:
         if lock_handle is not None:

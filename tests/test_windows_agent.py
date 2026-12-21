@@ -284,3 +284,59 @@ def test_agent_registration_auth_job_lifecycle_and_cancellation(monkeypatch):
 
     next_claim = client.post("/api/agent-runtime/jobs/claim", headers={"X-Agent-Token": token}).json()
     assert next_claim["job"]["job_type"] == "ping_batch"
+
+
+def test_vpn_route_allowlist_fail_closed_and_opt_in(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from agent.windows_agent import parse_allowed_vpn_interfaces
+    from app.services import interfaces as if_svc
+
+    assert parse_allowed_vpn_interfaces(
+        ["cosmos-remote-admin, wg0", "cosmos-remote-admin"],
+        "tun-ops, wg0",
+    ) == ["cosmos-remote-admin", "wg0", "tun-ops"]
+
+    monkeypatch.setattr(if_svc.platform, "system", lambda: "Windows")
+
+    def fake_run_factory(alias: str, desc: str = "WireGuard Tunnel"):
+        def _fake_run(*args, **kwargs):
+            payload = {
+                "found": True,
+                "interface_index": 42,
+                "interface_alias": alias,
+                "description": desc,
+                "physical": False,
+                "source_ip": "10.99.0.2",
+                "next_hop": "0.0.0.0",
+                "destination_prefix": "192.168.0.0/20",
+            }
+            return SimpleNamespace(stdout=json.dumps(payload))
+
+        return _fake_run
+
+    # Fail-closed by default: both VPN adapters rejected
+    monkeypatch.setattr(if_svc.subprocess, "run", fake_run_factory("cosmos-remote-admin"))
+    blocked_default = if_svc.verify_route_for_cidr("192.168.1.1/32", interface_ip="192.168.3.223")
+    assert blocked_default["ok"] is False
+    assert "cosmos-remote-admin" in blocked_default["reason"]
+
+    # Explicit allowlist permits only the named admin VPN adapter (case-insensitive)
+    allowed = if_svc.verify_route_for_cidr(
+        "192.168.1.1/32",
+        interface_ip="192.168.3.223",
+        allowed_vpn_interfaces=["COSMOS-REMOTE-ADMIN"],
+    )
+    assert allowed["ok"] is True
+    assert allowed["interface_alias"] == "cosmos-remote-admin"
+
+    # Unlisted VPN adapters remain blocked even when allowlist is non-empty
+    monkeypatch.setattr(if_svc.subprocess, "run", fake_run_factory("happ-default-tun"))
+    blocked_other = if_svc.verify_route_for_cidr(
+        "192.168.1.1/32",
+        interface_ip="192.168.3.223",
+        allowed_vpn_interfaces=["cosmos-remote-admin"],
+    )
+    assert blocked_other["ok"] is False
+    assert "happ-default-tun" in blocked_other["reason"]
+
