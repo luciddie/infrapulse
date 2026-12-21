@@ -98,10 +98,6 @@ def run_due_integration_schedules_once(db: Session, *, now: datetime | None = No
         interval = conn.schedule_interval_seconds or 300
         if conn.mock_mode:
             obs_dicts = [o.to_dict() for o in collect_mock_observations(conn.vendor, conn.host)]
-            if conn.vendor == "mikrotik":
-                correlate_mikrotik_observations(db, obs_dicts, source_host=conn.host)
-            elif conn.vendor in {"origo", "snmp", "lldp", "fdb"}:
-                correlate_switch_observations(db, obs_dicts, source_vendor=conn.vendor, source_host=conn.host)
             db.add(
                 IntegrationCollectionRun(
                     connection_id=conn.id,

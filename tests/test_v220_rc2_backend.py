@@ -3,12 +3,14 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.main import app
 from app.models.asset import DeviceGroup
 from app.models.device import Device
 from app.models.integration_sdk import IntegrationConnection
+from app.models.network_agent import IntegrationSnapshot
 from app.models.report_schedule import ReportSchedule
 from app.services.operations_scheduler import (
     run_due_integration_schedules_once,
@@ -99,6 +101,7 @@ def test_operations_scheduler_executes_due_reports_and_integrations():
         int_ids = run_due_integration_schedules_once(db, now=now)
         assert len(rep_ids) == 1
         assert len(int_ids) == 1
+        assert db.scalars(select(IntegrationSnapshot)).first() is None
 
     client = TestClient(app)
     runs = client.get("/api/reports/runs")

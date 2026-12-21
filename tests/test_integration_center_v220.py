@@ -1,8 +1,11 @@
 """Tests for v2.2.0 Stage 5: Integration Center schedules, diagnostics, credentials, and mock mode."""
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
+from app.database import SessionLocal
 from app.main import app
+from app.models.network_agent import IntegrationSnapshot
 
 
 def test_integration_center_mock_mode_schedule_diagnose_and_credentials():
@@ -44,6 +47,16 @@ def test_integration_center_mock_mode_schedule_diagnose_and_credentials():
         assert col_res.status_code == 200
         assert col_res.json()["run"]["status"] == "completed"
         assert col_res.json()["run"]["observations_count"] >= 2
+
+        # A mock collection must never queue work on a real network agent.
+        delegated = client.post(
+            f"/api/integration-sdk/connections/{conn_id}/collect", json={"agent_id": 1}
+        )
+        assert delegated.status_code == 409
+
+        # Synthetic observations belong to the run history, not live topology.
+        with SessionLocal() as db:
+            assert db.scalars(select(IntegrationSnapshot)).first() is None
 
         # Update schedule & rotate credentials
         p_res = client.patch(

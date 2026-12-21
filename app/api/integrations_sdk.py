@@ -265,6 +265,9 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
     creds = decrypt_credentials(conn.credentials_encrypted)
     now = datetime.now(timezone.utc)
 
+    if conn.mock_mode and payload.agent_id is not None:
+        raise HTTPException(status_code=409, detail="Mock connections cannot run on a network agent")
+
     if payload.agent_id is not None:
         agent = db.get(NetworkAgent, payload.agent_id)
         if agent is None:
@@ -307,10 +310,6 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
     if conn.mock_mode:
         mock_obs = collect_mock_observations(conn.vendor, conn.host)
         obs_dicts = [o.to_dict() for o in mock_obs]
-        if conn.vendor == "mikrotik":
-            correlate_mikrotik_observations(db, obs_dicts, source_host=conn.host)
-        elif conn.vendor in {"origo", "snmp", "lldp", "fdb"}:
-            correlate_switch_observations(db, obs_dicts, source_vendor=conn.vendor, source_host=conn.host)
         run = IntegrationCollectionRun(
             connection_id=conn.id,
             agent_id=None,
