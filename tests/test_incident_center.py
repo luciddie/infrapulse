@@ -31,6 +31,8 @@ def test_incident_center_workflow_maintenance_and_correlation():
             collector="lldp",
             interface_key="Gi1/0/1",
             name="Gi1/0/1",
+            admin_status="up",
+            oper_status="down",
         )
         db.add(iface)
         db.flush()
