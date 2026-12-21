@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 - Monitoring & Operations
+
+- **Monitoring Center** (`frontend/src/monitoring/MonitoringPoliciesPanel.tsx`, `app/api/monitoring_policies.py`): full policy CRUD and editing (`PATCH`), device group + explicit ID target selection, priority/interval/timeout controls, 6-state freshness summary & interactive filters (`online`, `offline`, `stale`, `unknown`, `agent_unavailable`, `monitoring_paused`), per-device availability/latency charts, and `ping_batch` execution history.
+- **Incident Center** (`frontend/src/incidents/IncidentCenter.tsx`, `app/api/incidents.py`, `app/services/incident_manager.py`, migration `g4b5c6d7e8f9`): incident severity (`critical`/`warning`/`info`), maintenance window suppression, deduplicated lifecycle, operator `acknowledge`/`resolve` workflow with `incident_history` audit trail, L2/subnet outage correlation with confidence & limitations, and mock Telegram delivery verification.
+- **Device Intelligence** (`frontend/src/devices/DeviceIntelligenceTools.tsx`, `app/api/devices.py`): `GET /api/devices/{id}/intelligence` separating auto-discovered vs manual provenance, `POST /api/devices/import-csv` preserving manual overrides, bulk selection/updates UI, and tag management.
+- **Topology Lab & Connection Map** (`app/services/topology_lab.py`, `docs/TOPOLOGY_LAB.md`, `frontend/src/topology/ConnectionMap.tsx`): isolated RFC 5737 synthetic scenarios (MikroTik RouterOS, ORIGO LLDP/FDB, switch outage, port/IP move, offline agent, stale observations) and Connection Map link details (source, VLAN, stale state, confirmed vs inferred).
+- **Scale & Reliability**: verified pagination, search, summary, and freshness performance across 500, 1000, and 5000 synthetic devices (`tests/test_scale_v210.py`), Alembic upgrade/downgrade, and isolated PostgreSQL backup/restore.
+
 ## 2.0.2 - Obsidian Grid & UX Polish, Connection Map Path Highlight & Dependency Updates
 
 - **Obsidian Grid System** (`frontend/src/style.css`, `frontend/src/main.tsx`): 5-column responsive Overview KPI strip, 32px engineering background grid, 2-column Settings/Agents/Integrations grids, structured Devices cards with status pills and monospace IPs, 3-column Quick Actions grid, and sticky-header tables.
