@@ -57,7 +57,8 @@ test('v2.1.0 universal UI groups navigation cleanly and avoids hardcoded site br
   await expect(nav.getByText('Fleet & Site', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Reports' }).click();
-  await expect(page.getByText('INFRASTRUCTURE / REPORTS')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports Center', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Infrastructure summary' })).toBeVisible();
   await expect(page.getByText('Lab Cluster', { exact: true })).toBeVisible();
   await expect(page.getByText('Total Devices')).toBeVisible();
   await expect(page.getByText('COSMOS STAY')).toHaveCount(0);

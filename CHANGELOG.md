@@ -8,6 +8,9 @@
 - **Network Diagnostics** (`app/services/network_diagnostics.py`, `app/api/diagnostics.py`, `frontend/src/diagnostics/TopologyDiagnosticsPanel.tsx`): topology-aware outage correlation, observed L2/neighbor dependency mapping, chronological event/diagnostic timeline, and explicit evidence, limitations, and confidence levels.
 - **Integration Center** (`app/services/integration_mock.py`, `app/api/integrations_sdk.py`, `frontend/src/integrations/IntegrationCenterPanel.tsx`, migration `j7e8f9a0b1c2`): unified collector schedule management, connection diagnostics, write-only encrypted credential updates, run history, and deterministic RFC 5737 mock mode for MikroTik, ORIGO, and Cudy.
 - **RBAC** (`app/models/auth.py`, `app/security.py`, `app/api/users.py`, `frontend/src/auth/UserManagementPanel.tsx`, migration `k8f9a0b1c2d3`): `admin`, `operator`, and read-only `viewer` roles with server-side enforcement, user/role administration, last-admin protection, and authentication/RBAC audit logging.
+- **Quality & UX refinement**: unified Obsidian components, responsive navigation and tables, device filters and tabbed inspector with explicit loading/error states, and Connection Map controls.
+- **Scheduled reports**: automatic report and integration execution, CSV formula-injection protection, Cyrillic PDF support, and downloadable CSV/PDF archives for newly completed report runs (migrations `l9a0b1c2d3e4` and `m0b1c2d3e4f5`). Existing runs without saved artifacts remain visible and unavailable for download.
+- **Integration isolation**: mock observations stay in collection history, mock connections cannot delegate collection to live agents, and live collection rechecks the configured network policy at execution time.
 
 ## 2.1.0 - Monitoring & Operations
 

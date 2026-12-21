@@ -10,13 +10,14 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, engine
-from app.integrations.sdk import get_connector
+from app.integrations.sdk import IntegrationError, get_connector
 from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
 from app.models.report_schedule import ReportRun, ReportSchedule
+from app.security import NetworkPolicyError, enforce_network_policy
 from app.services.credentials import decrypt_credentials
 from app.services.integration_mock import collect_mock_observations
 from app.services.mikrotik_correlation import correlate_mikrotik_observations
-from app.services.reports import build_report, compute_next_run
+from app.services.reports import compute_next_run, generate_scheduled_report
 from app.services.switch_correlation import correlate_switch_observations
 
 logger = logging.getLogger("infrapulse.operations_scheduler")
@@ -32,33 +33,14 @@ def run_due_report_schedules_once(db: Session, *, now: datetime | None = None) -
             select(ReportSchedule).where(
                 ReportSchedule.enabled.is_(True),
                 or_(ReportSchedule.next_run_at.is_(None), ReportSchedule.next_run_at <= current),
-            )
+            ).with_for_update(skip_locked=True)
         )
     )
     executed_ids: list[int] = []
     for sched in due:
         try:
-            report = build_report(
-                db,
-                report_type=sched.report_type,
-                window=sched.window,
-                sla_target_pct=sched.sla_target_pct,
-                group_id=sched.group_id,
-            )
-            row_count = len(report["rows"])
-            sched.last_run_at = current
-            sched.last_row_count = row_count
-            sched.next_run_at = compute_next_run(sched.cadence, current)
-            db.add(
-                ReportRun(
-                    schedule_id=sched.id,
-                    report_type=sched.report_type,
-                    export_format=sched.export_format,
-                    status="completed",
-                    row_count=row_count,
-                    generated_at=current,
-                )
-            )
+            with db.begin_nested():
+                generate_scheduled_report(db, sched, current)
             executed_ids.append(sched.id)
         except Exception as exc:
             sched.next_run_at = compute_next_run(sched.cadence, current)
@@ -98,10 +80,6 @@ def run_due_integration_schedules_once(db: Session, *, now: datetime | None = No
         interval = conn.schedule_interval_seconds or 300
         if conn.mock_mode:
             obs_dicts = [o.to_dict() for o in collect_mock_observations(conn.vendor, conn.host)]
-            if conn.vendor == "mikrotik":
-                correlate_mikrotik_observations(db, obs_dicts, source_host=conn.host)
-            elif conn.vendor in {"origo", "snmp", "lldp", "fdb"}:
-                correlate_switch_observations(db, obs_dicts, source_vendor=conn.vendor, source_host=conn.host)
             db.add(
                 IntegrationCollectionRun(
                     connection_id=conn.id,
@@ -115,6 +93,25 @@ def run_due_integration_schedules_once(db: Session, *, now: datetime | None = No
             conn.last_collected_at = current
             conn.last_error = None
         else:
+            try:
+                enforce_network_policy(conn.host)
+            except NetworkPolicyError:
+                conn.last_error = "Target outside allowed networks"
+                conn.next_run_at = current + timedelta(seconds=interval)
+                db.add(
+                    IntegrationCollectionRun(
+                        connection_id=conn.id,
+                        status="failed",
+                        observations_count=0,
+                        observations_json=[],
+                        structured_error=IntegrationError(
+                            code="network_policy_denied", message=conn.last_error
+                        ).to_dict(),
+                        started_at=current,
+                        completed_at=current,
+                    )
+                )
+                continue
             connector = get_connector(conn.vendor)
             creds = decrypt_credentials(conn.credentials_encrypted)
             res = connector.collect_readonly(

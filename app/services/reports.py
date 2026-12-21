@@ -15,6 +15,7 @@ from app.models.device import Device
 from app.models.device_audit import DeviceAudit
 from app.models.device_event import DeviceEvent
 from app.models.incident import Incident
+from app.models.report_schedule import ReportRun, ReportSchedule
 from app.services.sla_analytics import compute_sla_analytics, resolve_window_bounds
 
 CADENCE_DELTAS: dict[str, timedelta] = {
@@ -27,6 +28,32 @@ CADENCE_DELTAS: dict[str, timedelta] = {
 def compute_next_run(cadence: str, now: datetime | None = None) -> datetime:
     current = now or datetime.now(timezone.utc)
     return current + CADENCE_DELTAS.get(cadence, timedelta(days=7))
+
+
+def generate_scheduled_report(db: Session, schedule: ReportSchedule, now: datetime) -> ReportRun:
+    report = build_report(
+        db,
+        report_type=schedule.report_type,
+        window=schedule.window,
+        sla_target_pct=schedule.sla_target_pct,
+        group_id=schedule.group_id,
+        limit=5000,
+    )
+    artifact = render_report_pdf(report) if schedule.export_format == "pdf" else render_report_csv(report)
+    schedule.last_run_at = now
+    schedule.last_row_count = len(report["rows"])
+    schedule.next_run_at = compute_next_run(schedule.cadence, now) if schedule.enabled else None
+    run = ReportRun(
+        schedule_id=schedule.id,
+        report_type=schedule.report_type,
+        export_format=schedule.export_format,
+        status="completed",
+        row_count=schedule.last_row_count,
+        generated_at=now,
+        artifact=artifact,
+    )
+    db.add(run)
+    return run
 
 
 def build_report(

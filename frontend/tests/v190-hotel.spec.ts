@@ -159,6 +159,8 @@ test('v1.9.0 hotel pages render real API structures cleanly', async ({ page }) =
   await expect(page.getByText('Expected VLAN 30 is missing')).toBeVisible();
 
   await page.getByRole('button', { name: 'Reports' }).click();
+  await expect(page.getByRole('region', { name: 'Infrastructure summary' }).getByText('Cosmos Stay', { exact: true })).toBeVisible();
+  await page.getByText('Raw Report JSON').click();
   await expect(page.locator('pre').getByText('Cosmos Stay')).toBeVisible();
 
   await page.getByRole('button', { name: 'Settings' }).first().click();

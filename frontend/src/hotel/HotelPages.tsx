@@ -738,6 +738,8 @@ export function ReportsPage({ apiKey, revision }: { apiKey: string; revision: nu
 
   useEffect(() => {
     const c = new AbortController();
+    setErr('');
+    setReport(null);
     fetch('/api/reports/hotel-summary', {
       headers: apiKey ? { 'X-API-Key': apiKey } : {},
       signal: c.signal,
@@ -747,6 +749,9 @@ export function ReportsPage({ apiKey, revision }: { apiKey: string; revision: nu
         return r.json();
       })
       .then((d) => {
+        if (typeof d?.total_devices !== 'number' && typeof d?.devices?.total !== 'number') {
+          throw new Error('Infrastructure summary unavailable');
+        }
         if (!c.signal.aborted) setReport(d);
       })
       .catch((e) => {
@@ -756,18 +761,21 @@ export function ReportsPage({ apiKey, revision }: { apiKey: string; revision: nu
   }, [apiKey, revision]);
 
   return (
-    <section>
-      <div className="hero">
-        <span className="eyebrow">INFRASTRUCTURE / REPORTS</span>
-        <h1>Reports</h1>
-        <p>Live infrastructure, device fleet, and site inventory summary.</p>
+    <section className="panel" style={{ marginTop: 16 }} aria-label="Infrastructure summary">
+      <div className="panel-head">
+        <div>
+          <h2>Infrastructure Summary</h2>
+          <p>Recorded site inventory and room assignments.</p>
+        </div>
+        <FileText size={18} />
       </div>
       {err && <p role="alert" className="notice">{err}</p>}
+      {!report && !err && <p role="status" className="muted">Loading infrastructure summary…</p>}
       {report && (
-        <div className="metrics" style={{ marginBottom: '16px' }}>
+        <div className="metrics" style={{ marginTop: 16, marginBottom: 16 }}>
           <article className="metric panel">
             <div>
-              <strong>{String(report.site_name ?? 'Local Infrastructure')}</strong>
+              <strong>{String(report.site_name ?? report.site ?? report.hotel ?? 'Unknown')}</strong>
               <span>Site Name</span>
               <small>Profile: {String(report.deployment_profile ?? 'generic')}</small>
             </div>
@@ -788,15 +796,12 @@ export function ReportsPage({ apiKey, revision }: { apiKey: string; revision: nu
           </article>
         </div>
       )}
-      <section className="panel settings">
-        <h2>
-          <FileText size={18} /> Infrastructure Summary
-        </h2>
-        <details className="raw-json-details" open>
+      {report && (
+        <details className="raw-json-details">
           <summary>Raw Report JSON</summary>
-          <pre style={{ overflowX: 'auto' }}>{JSON.stringify(report ?? {}, null, 2)}</pre>
+          <pre style={{ overflowX: 'auto' }}>{JSON.stringify(report, null, 2)}</pre>
         </details>
-      </section>
+      )}
     </section>
   );
 }

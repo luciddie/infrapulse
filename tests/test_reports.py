@@ -61,6 +61,14 @@ def test_reports_preview_csv_pdf_and_schedules():
     run_res = client.post(f"/api/reports/schedules/{sched_id}/run")
     assert run_res.status_code == 200
     assert run_res.json()["generated_rows"] >= 1
+    run_id = run_res.json()["run_id"]
+    runs = client.get("/api/reports/runs").json()["runs"]
+    assert runs[0]["id"] == run_id
+    assert runs[0]["download_available"] is True
+    archived = client.get(f"/api/reports/runs/{run_id}/download")
+    assert archived.status_code == 200
+    assert archived.content.startswith(b"%PDF-")
+    assert client.get(f"/api/reports/runs/{run_id + 100}/download").status_code == 404
 
     list_res = client.get("/api/reports/schedules")
     assert list_res.status_code == 200

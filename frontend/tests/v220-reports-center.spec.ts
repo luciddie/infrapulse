@@ -37,6 +37,12 @@ test('v2.2.0 Reports Center previews all report types, exports CSV/PDF, and sche
     if (url.includes('/api/reports/export')) {
       return route.fulfill({ status: 200, contentType: 'text/csv', body: 'ip_address,hostname\n192.0.2.40,rep-sw-1\n' });
     }
+    if (url.includes('/api/reports/runs/7/download')) {
+      return route.fulfill({ contentType: 'text/csv', body: 'ip_address\n192.0.2.40\n' });
+    }
+    if (url.includes('/api/reports/runs')) {
+      return route.fulfill({ json: { total: 1, runs: [{ id: 7, report_type: 'inventory', export_format: 'csv', status: 'completed', row_count: 1, download_available: true }] } });
+    }
     if (url.includes('/api/reports/schedules') && method === 'POST') {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       const created = { id: 1, ...body, enabled: true, last_run_at: null, next_run_at: '2026-12-28T12:00:00Z', last_row_count: null };
@@ -62,4 +68,7 @@ test('v2.2.0 Reports Center previews all report types, exports CSV/PDF, and sche
   await page.getByRole('button', { name: 'Create schedule' }).click();
   await expect(page.getByText('Scheduled report created.')).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Monthly SLA PDF', exact: true })).toBeVisible();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download archived report 7' }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe('infrapulse-report-7.csv');
 });

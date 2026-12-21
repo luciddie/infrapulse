@@ -13,6 +13,7 @@ from app.models.report_schedule import ReportRun, ReportSchedule
 from app.services.reports import (
     build_report,
     compute_next_run,
+    generate_scheduled_report,
     render_report_csv,
     render_report_pdf,
 )
@@ -188,7 +189,11 @@ def update_report_schedule(
 
 @router.get("/runs")
 def list_report_runs(limit: int = Query(default=30, ge=1, le=200), db: Session = Depends(get_db)):
-    rows = list(db.scalars(select(ReportRun).order_by(ReportRun.generated_at.desc(), ReportRun.id.desc()).limit(limit)))
+    rows = db.execute(
+        select(ReportRun, ReportRun.artifact.is_not(None)).order_by(
+            ReportRun.generated_at.desc(), ReportRun.id.desc()
+        ).limit(limit)
+    ).all()
     return {
         "total": len(rows),
         "runs": [
@@ -201,41 +206,36 @@ def list_report_runs(limit: int = Query(default=30, ge=1, le=200), db: Session =
                 "row_count": r.row_count,
                 "error": r.error,
                 "generated_at": r.generated_at.isoformat() if r.generated_at else None,
+                "download_available": has_artifact,
             }
-            for r in rows
+            for r, has_artifact in rows
         ],
     }
 
 
+@router.get("/runs/{run_id}/download")
+def download_report_run(run_id: int, db: Session = Depends(get_db)):
+    run = db.get(ReportRun, run_id)
+    if run is None or run.artifact is None or run.status != "completed":
+        raise HTTPException(status_code=404, detail="Report artifact not available")
+    media_type = "application/pdf" if run.export_format == "pdf" else "text/csv; charset=utf-8"
+    return Response(
+        content=run.artifact,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="infrapulse-report-{run.id}.{run.export_format}"'},
+    )
+
+
 @router.post("/schedules/{schedule_id}/run")
 def run_report_schedule_now(schedule_id: int, db: Session = Depends(get_db)):
-    row = db.get(ReportSchedule, schedule_id)
+    row = db.get(ReportSchedule, schedule_id, with_for_update=True)
     if row is None:
         raise HTTPException(status_code=404, detail="Report schedule not found")
-    report = build_report(
-        db,
-        report_type=row.report_type,
-        window=row.window,
-        sla_target_pct=row.sla_target_pct,
-        group_id=row.group_id,
-    )
     now = datetime.now(timezone.utc)
-    row.last_run_at = now
-    row.last_row_count = len(report["rows"])
-    row.next_run_at = compute_next_run(row.cadence, now) if row.enabled else None
-    db.add(
-        ReportRun(
-            schedule_id=row.id,
-            report_type=row.report_type,
-            export_format=row.export_format,
-            status="completed",
-            row_count=row.last_row_count,
-            generated_at=now,
-        )
-    )
+    run = generate_scheduled_report(db, row, now)
     db.commit()
     db.refresh(row)
-    return {"schedule": _serialize_schedule(row), "generated_rows": row.last_row_count}
+    return {"schedule": _serialize_schedule(row), "generated_rows": row.last_row_count, "run_id": run.id}
 
 
 @router.delete("/schedules/{schedule_id}")

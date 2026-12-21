@@ -80,21 +80,32 @@ export function DeviceInspectorDrawer({
 }) {
   const [tab, setTab] = useState<'overview' | 'network' | 'history' | 'incidents'>('overview');
   const [bundle, setBundle] = useState<DetailsBundle | null>(null);
+  const [bundleStatus, setBundleStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [copiedUid, setCopiedUid] = useState(false);
 
   useEffect(() => {
     setTab('overview');
+    setBundle(null);
+    setBundleStatus('loading');
     const c = new AbortController();
     fetch(`/api/devices/${device.id}/details-bundle`, {
       signal: c.signal,
       headers: apiKey ? { 'X-API-Key': apiKey } : {},
       cache: 'no-store',
     })
-      .then((r) => (r.ok ? (r.json() as Promise<DetailsBundle>) : null))
-      .then((res) => {
-        if (!c.signal.aborted) setBundle(res);
+      .then((r) => {
+        if (!r.ok) throw new Error('Device details unavailable');
+        return r.json() as Promise<DetailsBundle>;
       })
-      .catch(() => {});
+      .then((res) => {
+        if (c.signal.aborted) return;
+        if (res.device_id !== device.id) throw new Error('Unexpected device details');
+        setBundle(res);
+        setBundleStatus('ready');
+      })
+      .catch(() => {
+        if (!c.signal.aborted) setBundleStatus('error');
+      });
     return () => c.abort();
   }, [device.id, apiKey, revision]);
 
@@ -179,7 +190,14 @@ export function DeviceInspectorDrawer({
           </>
         )}
 
-        {tab === 'network' && (
+        {(tab === 'network' || tab === 'incidents') && bundleStatus === 'loading' && (
+          <p role="status" className="muted">Loading device details…</p>
+        )}
+        {(tab === 'network' || tab === 'incidents') && bundleStatus === 'error' && (
+          <p role="alert" className="notice">Device details are unavailable. Try reopening the device.</p>
+        )}
+
+        {tab === 'network' && bundleStatus === 'ready' && (
           <div style={{ display: 'grid', gap: 14 }}>
             <div>
               <h3>Interfaces ({Array.isArray(bundle?.interfaces) ? bundle.interfaces.length : 0})</h3>
@@ -235,9 +253,9 @@ export function DeviceInspectorDrawer({
                 </div>
               )}
             </div>
-            {renderNetworkHistory()}
           </div>
         )}
+        {tab === 'network' && renderNetworkHistory()}
 
         {tab === 'history' && (
           <div style={{ display: 'grid', gap: 12 }}>
@@ -246,7 +264,7 @@ export function DeviceInspectorDrawer({
           </div>
         )}
 
-        {tab === 'incidents' && (
+        {tab === 'incidents' && bundleStatus === 'ready' && (
           <div style={{ display: 'grid', gap: 10 }}>
             <h3>Associated Incidents ({Array.isArray(bundle?.incidents) ? bundle.incidents.length : 0})</h3>
             {!Array.isArray(bundle?.incidents) || bundle.incidents.length === 0 ? (
