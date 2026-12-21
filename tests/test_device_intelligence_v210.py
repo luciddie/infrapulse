@@ -41,11 +41,13 @@ def test_device_intelligence_provenance_csv_import_and_rediscovery():
     with SessionLocal() as db:
         upsert_device(
             db,
-            ip_address="192.0.2.55",
-            hostname="sw-core-lab-new",
-            vendor="ORIGO",
-            mac_address="aa:bb:cc:dd:ee:55",
-            status="online",
+            {
+                "ip": "192.0.2.55",
+                "hostname": "sw-core-lab-new",
+                "vendor": "ORIGO",
+                "mac": "aa:bb:cc:dd:ee:55",
+                "status": "online",
+            },
         )
         db.commit()
 
