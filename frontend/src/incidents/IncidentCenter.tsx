@@ -280,7 +280,7 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
       <div className="panel inventory-tools" style={{ marginTop: 16 }}>
         <label>
           Status
-          <select aria-label="Filter incident status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <select aria-label="Filter incidents" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="all">All statuses</option>
             <option value="open">Open</option>
             <option value="resolved">Resolved</option>
