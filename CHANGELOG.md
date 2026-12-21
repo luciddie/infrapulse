@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2 - Obsidian Grid & UX Polish, Connection Map Path Highlight & Dependency Updates
+
+- **Obsidian Grid System** (`frontend/src/style.css`, `frontend/src/main.tsx`): 5-column responsive Overview KPI strip, 32px engineering background grid, 2-column Settings/Agents/Integrations grids, structured Devices cards with status pills and monospace IPs, 3-column Quick Actions grid, and sticky-header tables.
+- **UX Polish** (`PR #74`): compact accessible mobile navigation strip (`<= 650px`) with toggleable full menu, non-blocking `Monitoring Freshness` summary widget on `Overview`, and full upstream/downstream path highlighting on `Connection Map`.
+- **Security & Dependency Updates**: updated `cryptography` (`51.0.1`), `ansible-core` (`2.22.1`), `filelock` (`4.6.2`), `actions/checkout` (`v7.0.1`), `actions/setup-python` (`v7.1.0`), and `github/codeql-action/upload-sarif` (`v4.39.7`).
+- **Version Alignment**: backend, frontend, Windows Agent (`AGENT_VERSION`), and Helm chart aligned to `2.0.2`.
+
 ## 2.0.1 - Interactive Connection Map, Grouped Navigation & Admin VPN Route Allowlist
 
 - **SprutHub-style Interactive Connection Map** (`frontend/src/components/ConnectionMap.tsx`, `frontend/src/pages/Topology.tsx`): interactive force/radial graph showing physical & L2/L3 connections, parent-child links, and status indicators.
