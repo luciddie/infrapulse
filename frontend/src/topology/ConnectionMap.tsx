@@ -1,0 +1,432 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+
+export type MapDevice = {
+  id: number;
+  device_uid?: string;
+  ip_address: string;
+  hostname?: string | null;
+  display_name?: string | null;
+  vendor?: string | null;
+  category?: string | null;
+  mac_address?: string | null;
+  status: string;
+  last_seen?: string | null;
+};
+
+type MapNode = {
+  key: string;
+  idLabel: string;
+  title: string;
+  subtitle: string;
+  meta: string;
+  role: 'infra' | 'endpoint' | 'offline';
+  tier: 0 | 1 | 2;
+  x: number;
+  y: number;
+  device?: MapDevice;
+};
+
+type MapEdge = {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+  confirmed: boolean;
+  lane: number;
+};
+
+const CARD_W = 216;
+const CARD_H = 66;
+
+function formatAge(lastSeen?: string | null): string {
+  if (!lastSeen) return 'No timestamp';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(lastSeen).getTime()) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function isInfraDevice(d: MapDevice): boolean {
+  const cat = (d.category || '').toLowerCase();
+  return (
+    cat.includes('switch') ||
+    cat.includes('router') ||
+    cat.includes('gateway') ||
+    cat.includes('server') ||
+    d.ip_address.endsWith('.1')
+  );
+}
+
+function isSwitchDevice(d: MapDevice): boolean {
+  return (d.category || '').toLowerCase().includes('switch');
+}
+
+function subnet24(ip: string): string {
+  const parts = ip.split('.');
+  return parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}.0/24` : 'unknown';
+}
+
+export function ConnectionMap({
+  devices,
+  apiKey,
+  revision,
+  compact = false,
+  onSelectDevice,
+}: {
+  devices: MapDevice[];
+  apiKey: string;
+  revision: number;
+  compact?: boolean;
+  onSelectDevice?: (d: MapDevice) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [mode, setMode] = useState<'auto' | 'confirmed' | 'logical'>('auto');
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 20, y: 20 });
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [chains, setChains] = useState<Array<Record<string, unknown>>>([]);
+  const [l2Snap, setL2Snap] = useState<Record<string, unknown> | null>(null);
+  const [mkSnap, setMkSnap] = useState<Record<string, unknown> | null>(null);
+
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragRef = useRef<{ id: number; x: number; y: number; px: number; py: number } | null>(null);
+
+  useEffect(() => {
+    const c = new AbortController();
+    const h: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
+    Promise.all([
+      fetch('/api/topology/chains', { headers: h, signal: c.signal }).then((r) => (r.ok ? r.json() : { chains: [] })).catch(() => ({ chains: [] })),
+      fetch('/api/integration-sdk/l2/latest', { headers: h, signal: c.signal }).then((r) => (r.ok ? r.json() : { available: false })).catch(() => ({ available: false })),
+      fetch('/api/integration-sdk/mikrotik/latest', { headers: h, signal: c.signal }).then((r) => (r.ok ? r.json() : { available: false })).catch(() => ({ available: false })),
+    ]).then(([chData, l2Data, mkData]) => {
+      if (c.signal.aborted) return;
+      setChains(chData.chains ?? []);
+      setL2Snap(l2Data.available ? l2Data.snapshot : null);
+      setMkSnap(mkData.available ? mkData.snapshot : null);
+    });
+    return () => c.abort();
+  }, [apiKey, revision]);
+
+  const { nodes, edges, width, height, usingConfirmed, totalMatched } = useMemo(() => {
+    const devByIp = new Map(devices.map((d) => [d.ip_address, d]));
+    const devByMac = new Map(
+      devices.filter((d) => d.mac_address).map((d) => [d.mac_address!.toLowerCase(), d]),
+    );
+
+    const confirmedEdgesRaw: Array<{ from: string; to: string; label: string }> = [];
+
+    for (const ch of chains) {
+      const src = String(ch.source_node ?? '').trim();
+      const dst = String(ch.target_node ?? '').trim();
+      if (src && dst && src !== dst) {
+        confirmedEdgesRaw.push({
+          from: src,
+          to: dst,
+          label: String(ch.switch_port ?? ch.source ?? 'link'),
+        });
+      }
+    }
+
+    const bindings = (l2Snap?.access_port_bindings as Array<Record<string, unknown>> | undefined) ?? [];
+    for (const b of bindings) {
+      const sw = String(b.switch_host ?? l2Snap?.source_host ?? '').trim();
+      const target = String(b.ip_address ?? b.mac ?? '').trim();
+      if (sw && target && sw !== target) {
+        confirmedEdgesRaw.push({
+          from: sw,
+          to: target,
+          label: b.vlan_id ? `${b.port} · VLAN ${b.vlan_id}` : String(b.port ?? 'FDB'),
+        });
+      }
+    }
+
+    const mkHost = String(mkSnap?.source_host ?? '').trim();
+    const mkArp = ((mkSnap?.sections as Record<string, unknown> | undefined)?.arp_entry as Array<Record<string, unknown>> | undefined) ?? [];
+    if (mkHost) {
+      for (const a of mkArp.slice(0, 60)) {
+        const ip = String(a.address ?? '').trim();
+        if (ip && ip !== mkHost) {
+          confirmedEdgesRaw.push({ from: mkHost, to: ip, label: String(a.interface ?? 'ARP') });
+        }
+      }
+    }
+
+    const hasConfirmed = confirmedEdgesRaw.length > 0;
+    const useConfirmed = mode === 'confirmed' || (mode === 'auto' && hasConfirmed);
+
+    const needle = search.trim().toLowerCase();
+    const maxEndpoints = compact ? 18 : 42;
+
+    const rawNodesMap = new Map<string, Omit<MapNode, 'x' | 'y'>>();
+    const rawEdges: Array<{ from: string; to: string; label: string; confirmed: boolean }> = [];
+
+    const ensureNode = (key: string, tierHint: 0 | 1 | 2): void => {
+      if (rawNodesMap.has(key)) return;
+      const dev = devByIp.get(key) ?? devByMac.get(key.toLowerCase());
+      const offline = dev?.status === 'offline';
+      const infra = dev ? isInfraDevice(dev) : tierHint < 2;
+      const role: MapNode['role'] = offline ? 'offline' : infra ? 'infra' : 'endpoint';
+      const tier: 0 | 1 | 2 = dev
+        ? isSwitchDevice(dev)
+          ? 1
+          : isInfraDevice(dev)
+            ? 0
+            : 2
+        : tierHint;
+      rawNodesMap.set(key, {
+        key,
+        idLabel: dev ? `[${dev.id}]` : '[ext]',
+        title: dev?.display_name || dev?.hostname || key,
+        subtitle: dev ? `${dev.ip_address} · ${dev.category || dev.vendor || 'Device'}` : key,
+        meta: dev ? `${dev.status} · ${formatAge(dev.last_seen)}` : 'Observed peer',
+        role,
+        tier,
+        device: dev,
+      });
+    };
+
+    if (useConfirmed) {
+      const filtered = confirmedEdgesRaw.filter((e) => {
+        if (!needle) return true;
+        const a = devByIp.get(e.from);
+        const b = devByIp.get(e.to);
+        return [e.from, e.to, e.label, a?.hostname, a?.display_name, b?.hostname, b?.display_name, b?.vendor, b?.category]
+          .some((v) => v?.toLowerCase().includes(needle));
+      });
+      const seenEdge = new Set<string>();
+      for (const e of filtered.slice(0, compact ? 28 : 80)) {
+        const eid = `${e.from}->${e.to}`;
+        if (seenEdge.has(eid)) continue;
+        seenEdge.add(eid);
+        ensureNode(e.from, 0);
+        ensureNode(e.to, 2);
+        rawEdges.push({ ...e, confirmed: true });
+      }
+    } else {
+      const matching = devices.filter((d) => {
+        if (!needle) return true;
+        return [d.ip_address, d.hostname, d.display_name, d.vendor, d.category, d.mac_address]
+          .some((v) => v?.toLowerCase().includes(needle));
+      });
+
+      const routers = matching.filter((d) => isInfraDevice(d) && !isSwitchDevice(d)).slice(0, 8);
+      const switches = matching.filter((d) => isSwitchDevice(d)).slice(0, 14);
+      const endpoints = matching.filter((d) => !isInfraDevice(d)).slice(0, maxEndpoints);
+
+      const coreKey = routers[0]?.ip_address ?? 'gateway-core';
+      if (routers.length === 0 && (switches.length > 0 || endpoints.length > 0)) {
+        rawNodesMap.set(coreKey, {
+          key: coreKey,
+          idLabel: '[GW]',
+          title: 'Core Gateway / Network',
+          subtitle: 'Logical subnet root',
+          meta: `${matching.length} matching devices`,
+          role: 'infra',
+          tier: 0,
+        });
+      }
+      for (const r of routers) ensureNode(r.ip_address, 0);
+      for (const sw of switches) {
+        ensureNode(sw.ip_address, 1);
+        rawEdges.push({ from: coreKey, to: sw.ip_address, label: subnet24(sw.ip_address), confirmed: false });
+      }
+      for (const ep of endpoints) {
+        ensureNode(ep.ip_address, 2);
+        const epSub = subnet24(ep.ip_address);
+        const parentSw = switches.find((s) => subnet24(s.ip_address) === epSub) ?? switches[0];
+        const parentKey = parentSw?.ip_address ?? routers.find((r) => subnet24(r.ip_address) === epSub)?.ip_address ?? coreKey;
+        rawEdges.push({ from: parentKey, to: ep.ip_address, label: ep.category || epSub, confirmed: false });
+      }
+    }
+
+    // Tiered column layout (SprutHub-like left-to-right hierarchy with generous spacing)
+    const byTier: Record<0 | 1 | 2, Array<Omit<MapNode, 'x' | 'y'>>> = { 0: [], 1: [], 2: [] };
+    for (const n of rawNodesMap.values()) byTier[n.tier].push(n);
+
+    const activeTiers = ([0, 1, 2] as const).filter((t) => byTier[t].length > 0);
+    const colGap = 310;
+    const rowGap = 86;
+    const maxRows = Math.max(1, ...activeTiers.map((t) => byTier[t].length));
+    const canvasH = Math.max(380, maxRows * rowGap + 60);
+    const canvasW = Math.max(760, activeTiers.length * colGap + 80);
+
+    const positionedNodes: MapNode[] = [];
+    activeTiers.forEach((tier, colIdx) => {
+      const colItems = byTier[tier];
+      const totalH = colItems.length * rowGap;
+      const startY = Math.max(24, (canvasH - totalH) / 2);
+      colItems.forEach((item, rowIdx) => {
+        positionedNodes.push({
+          ...item,
+          x: 24 + colIdx * colGap,
+          y: startY + rowIdx * rowGap,
+        });
+      });
+    });
+
+    const pairCounts = new Map<string, number>();
+    const positionedEdges: MapEdge[] = rawEdges.map((e, idx) => {
+      const pairKey = `${e.from}::${e.to}`;
+      const lane = pairCounts.get(pairKey) ?? 0;
+      pairCounts.set(pairKey, lane + 1);
+      return { id: `${e.from}-${e.to}-${idx}`, ...e, lane };
+    });
+
+    return {
+      nodes: positionedNodes,
+      edges: positionedEdges,
+      width: canvasW,
+      height: canvasH,
+      usingConfirmed: useConfirmed,
+      totalMatched: rawNodesMap.size,
+    };
+  }, [devices, chains, l2Snap, mkSnap, mode, search, compact]);
+
+  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.key, n])), [nodes]);
+
+  function onPointerDown(e: PointerEvent<SVGSVGElement>) {
+    if (e.button !== 0 || (e.target as Element).closest('[data-interactive]')) return;
+    dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function onPointerMove(e: PointerEvent<SVGSVGElement>) {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    const m = svgRef.current?.getScreenCTM();
+    if (!m || !m.a) return;
+    setPan({ x: d.px + (e.clientX - d.x) / m.a, y: d.py + (e.clientY - d.y) / m.a });
+  }
+  function onPointerUp(e: PointerEvent<SVGSVGElement>) {
+    if (dragRef.current?.id === e.pointerId) dragRef.current = null;
+  }
+
+  return (
+    <div className="conn-map-wrap">
+      <div className="topology-controls conn-map-toolbar">
+        <input
+          type="search"
+          aria-label="Filter connection map"
+          placeholder="Filter IP, name, vendor..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select aria-label="Connection map mode" value={mode} onChange={(e) => setMode(e.target.value as 'auto' | 'confirmed' | 'logical')}>
+          <option value="auto">Auto (Confirmed L2 / Logical)</option>
+          <option value="confirmed">Confirmed L2 / Collector Links</option>
+          <option value="logical">Logical Subnet &amp; Role Map</option>
+        </select>
+        <button type="button" onClick={() => setZoom((z) => Math.max(0.35, z / 1.2))}>−</button>
+        <span>{Math.round(zoom * 100)}%</span>
+        <button type="button" onClick={() => setZoom((z) => Math.min(2.5, z * 1.2))}>+</button>
+        <button type="button" onClick={() => { setZoom(1); setPan({ x: 20, y: 20 }); }}>Reset</button>
+      </div>
+
+      <p className="muted conn-map-subtitle">
+        {usingConfirmed
+          ? `Confirmed L2 / collector links (${edges.length} connections, ${totalMatched} nodes)`
+          : `Logical subnet & role map (${totalMatched} nodes, ${edges.length} links — run L2/MikroTik collectors for physical port links)`}
+      </p>
+
+      {nodes.length === 0 ? (
+        <p className="empty">No matching devices or links for this filter.</p>
+      ) : (
+        <svg
+          ref={svgRef}
+          className={`topology-svg ${compact ? 'conn-map-compact' : ''}`}
+          viewBox={`0 0 ${width} ${height}`}
+          aria-label="Device connection map"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+        >
+          <defs>
+            <marker id="conn-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c93b8" />
+            </marker>
+            <marker id="conn-arrow-confirmed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#4ade80" />
+            </marker>
+          </defs>
+          <g transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}>
+            {edges.map((edge) => {
+              const a = nodeMap.get(edge.from);
+              const b = nodeMap.get(edge.to);
+              if (!a || !b) return null;
+              const x1 = a.x + CARD_W;
+              const y1 = a.y + CARD_H / 2;
+              const x2 = b.x;
+              const y2 = b.y + CARD_H / 2;
+              const cpx = (x1 + x2) / 2;
+              const curveOffset = (edge.lane - 0.5) * 18;
+              const path = `M ${x1} ${y1} C ${cpx} ${y1 + curveOffset}, ${cpx} ${y2 - curveOffset}, ${x2} ${y2}`;
+              return (
+                <g key={edge.id}>
+                  <title>{`${a.title} → ${b.title} (${edge.label})`}</title>
+                  <path
+                    d={path}
+                    fill="none"
+                    stroke={edge.confirmed ? '#4ade80aa' : '#64748b88'}
+                    strokeWidth={edge.confirmed ? 2 : 1.4}
+                    strokeDasharray={edge.confirmed ? undefined : '5 4'}
+                    markerEnd={edge.confirmed ? 'url(#conn-arrow-confirmed)' : 'url(#conn-arrow)'}
+                  />
+                </g>
+              );
+            })}
+            {nodes.map((node) => {
+              const isSelected = selectedKey === node.key;
+              const palette =
+                node.role === 'infra'
+                  ? { fill: '#172e21', stroke: '#4ade80' }
+                  : node.role === 'offline'
+                    ? { fill: '#33171a', stroke: '#f87171' }
+                    : { fill: '#16293f', stroke: '#60a5fa' };
+              return (
+                <g
+                  key={node.key}
+                  data-interactive="true"
+                  role="button"
+                  tabIndex={0}
+                  transform={`translate(${node.x} ${node.y})`}
+                  aria-label={`${node.title} ${node.subtitle}`}
+                  onClick={() => {
+                    setSelectedKey(node.key);
+                    if (node.device && onSelectDevice) onSelectDevice(node.device);
+                  }}
+                >
+                  <title>{`${node.title}\n${node.subtitle}\n${node.meta}`}</title>
+                  <rect
+                    width={CARD_W}
+                    height={CARD_H}
+                    rx={10}
+                    fill={palette.fill}
+                    stroke={isSelected ? '#ffffff' : palette.stroke}
+                    strokeWidth={isSelected ? 2.5 : 1.5}
+                  />
+                  <text x={10} y={20} className="conn-card-title">
+                    {`${node.idLabel} ${node.title}`.slice(0, 27)}
+                  </text>
+                  <text x={10} y={38} className="conn-card-sub">
+                    {node.subtitle.slice(0, 32)}
+                  </text>
+                  <text x={10} y={54} className="conn-card-meta">
+                    {node.meta.slice(0, 32)}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        </svg>
+      )}
+
+      <div className="topology-legend">
+        <span><i style={{ background: '#4ade80' }} />Router / Switch / Server</span>
+        <span><i style={{ background: '#60a5fa' }} />AP / Phone / TV / Endpoint</span>
+        <span><i style={{ background: '#f87171' }} />Offline</span>
+      </div>
+    </div>
+  );
+}

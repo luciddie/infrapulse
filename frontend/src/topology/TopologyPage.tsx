@@ -2,11 +2,14 @@ import {useEffect,useMemo,useState} from 'react';
 import {fetchTopologyPage,PAGE_SIZE} from './api';
 import {layoutGraph} from './layout';
 import {TopologyCanvas} from './TopologyCanvas';
+import {ConnectionMap} from './ConnectionMap';
+import type {MapDevice} from './ConnectionMap';
 import {TopologyInspector} from './TopologyInspector';
 import type {TopologySelection} from './TopologyInspector';
 import type {TopologyPageData} from './types';
 
-export function TopologyPage({apiKey,revision}:{apiKey:string;revision:number}){
+export function TopologyPage({apiKey,revision,devices=[]}:{apiKey:string;revision:number;devices?:MapDevice[]}){
+  const [viewMode,setViewMode]=useState<'evidence'|'map'>('evidence');
   const [offset,setOffset]=useState(0);
   const [stale,setStale]=useState(true);
   const [refresh,setRefresh]=useState(0);
@@ -54,7 +57,12 @@ export function TopologyPage({apiKey,revision}:{apiKey:string;revision:number}){
   function changePage(next:number){setSelection(null);setOffset(next);}
   function reset(){setQuery('');setProtocol('all');setStatus('all');setSelection(null);}
   return <section>
-    <div className="hero"><span className="eyebrow">INFRASTRUCTURE / TOPOLOGY</span><h1>Topology</h1><p>Recorded network evidence, not a guaranteed physical wiring diagram.</p></div>
+    <div className="hero"><span className="eyebrow">INFRASTRUCTURE / TOPOLOGY</span><h1>Topology</h1><p>Recorded network evidence and interactive SprutHub-style connection map.</p></div>
+    <div className="actions" style={{marginBottom:'12px'}}>
+      <button type="button" className={viewMode==='evidence'?'active':''} onClick={()=>setViewMode('evidence')}>Evidence Graph</button>
+      <button type="button" className={viewMode==='map'?'active':''} onClick={()=>setViewMode('map')}>Connection Map (Mesh View)</button>
+    </div>
+    {viewMode==='map'?<section className="panel"><ConnectionMap devices={devices} apiKey={apiKey} revision={revision+refresh}/></section>:<>
     <div className="panel inventory-tools topology-filters">
       <label>Search this page<input aria-label="Search topology" maxLength={255} value={query} onChange={e=>{setQuery(e.target.value);setSelection(null);}} placeholder="Device, IP, interface…"/></label>
       <label>Protocol<select aria-label="Topology protocol" value={protocol} onChange={e=>{setProtocol(e.target.value);setSelection(null);}}>
@@ -80,5 +88,6 @@ export function TopologyPage({apiKey,revision}:{apiKey:string;revision:number}){
       </div>
     </>}
     {!data&&offset>0&&<button onClick={()=>changePage(0)}>First topology page</button>}
+    </>}
   </section>;
 }
