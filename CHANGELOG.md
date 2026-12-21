@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.1 - Interactive Connection Map, Grouped Navigation & Admin VPN Route Allowlist
+
+- **SprutHub-style Interactive Connection Map** (`frontend/src/components/ConnectionMap.tsx`, `frontend/src/pages/Topology.tsx`): interactive force/radial graph showing physical & L2/L3 connections, parent-child links, and status indicators.
+- **Grouped Sidebar Navigation & Universalized UI**: collapsed/grouped navigation sections (`Overview`, `Inventory & Topology`, `Monitoring & Automation`, `Integrations`, `Administration`) and generic infrastructure terminology across all deployment profiles.
+- **Stale Agent Sync**: automatic offline detection and status synchronization for stale network agents.
+- **Explicit Admin VPN Route Allowlist** (`--allow-vpn-interface` / `INFRAPULSE_ALLOWED_VPN_INTERFACES` in `agent/windows_agent.py` and `verify_route_for_cidr` in `app/services/interfaces.py`): fail-closed by default; allows operators to explicitly authorize a named management VPN adapter while still blocking all other virtual/VPN tunnels.
+- **Version Alignment**: updated `AGENT_VERSION` (`2.0.1`), backend (`2.0.1`), frontend (`2.0.1`), and Helm chart (`2.0.1`).
+
 ## 2.0.0 - Reliable Agent Runtime, Monitoring Scheduler & Integration Engine
 
 ### Phase 3: ORIGO, SNMP, LLDP & FDB Collectors
