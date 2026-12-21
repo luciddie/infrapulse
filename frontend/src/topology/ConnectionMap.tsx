@@ -109,6 +109,7 @@ export function ConnectionMap({
   const [mkSnap, setMkSnap] = useState<Record<string, unknown> | null>(null);
 
   const svgRef = useRef<SVGSVGElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const panDragRef = useRef<{ id: number; x: number; y: number; px: number; py: number } | null>(null);
   const nodeDragRef = useRef<{
     id: number;
@@ -374,7 +375,11 @@ export function ConnectionMap({
       origDy: off.dy,
       moved: false,
     };
-    svgRef.current?.setPointerCapture(e.pointerId);
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer capture errors
+    }
   }
 
   function onPointerMove(e: PointerEvent<SVGSVGElement>) {
@@ -420,7 +425,7 @@ export function ConnectionMap({
   }
 
   return (
-    <div className="conn-map-wrap">
+    <div ref={wrapRef} className="conn-map-wrap">
       <div className="topology-controls conn-map-toolbar">
         <input
           type="search"
@@ -451,6 +456,37 @@ export function ConnectionMap({
         <button type="button" onClick={() => setZoom((z) => Math.max(0.35, z / 1.2))}>−</button>
         <span>{Math.round(zoom * 100)}%</span>
         <button type="button" onClick={() => setZoom((z) => Math.min(2.5, z * 1.2))}>+</button>
+        <button
+          type="button"
+          onClick={() => {
+            if (nodes.length === 0) return;
+            const minX = Math.min(...nodes.map((n) => n.x));
+            const minY = Math.min(...nodes.map((n) => n.y));
+            const maxX = Math.max(...nodes.map((n) => n.x + CARD_W));
+            const maxY = Math.max(...nodes.map((n) => n.y + CARD_H));
+            const bw = Math.max(100, maxX - minX + 40);
+            const bh = Math.max(100, maxY - minY + 40);
+            const nextZoom = Math.max(0.45, Math.min(1.3, Math.min(width / bw, height / bh)));
+            setZoom(nextZoom);
+            setPan({ x: 20 - minX * nextZoom, y: 18 - minY * nextZoom });
+          }}
+        >
+          Fit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const el = wrapRef.current;
+            if (!el) return;
+            if (document.fullscreenElement) {
+              void document.exitFullscreen();
+            } else {
+              void el.requestFullscreen?.();
+            }
+          }}
+        >
+          Fullscreen
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -527,7 +563,8 @@ export function ConnectionMap({
                 const dimmed = Boolean(selectedKey) && !isRelated;
                 const showLabel = (edge.confirmed && edges.length <= 32) || isRelated;
                 const midX = (x1 + x2) / 2;
-                const midY = (y1 + y2) / 2;
+                const midY = (y1 + y2) / 2 + (edge.lane - 0.5) * 14;
+                const labelText = edge.label ? edge.label.slice(0, 22) : '';
                 return (
                   <g key={edge.id} style={dimmed ? { opacity: 0.25 } : undefined}>
                     <title>{`${a.title} → ${b.title} (${edge.label})`}</title>
@@ -539,10 +576,21 @@ export function ConnectionMap({
                       strokeDasharray={edge.confirmed && !edge.stale ? undefined : '5 4'}
                       markerEnd={edge.confirmed ? 'url(#conn-arrow-confirmed)' : 'url(#conn-arrow)'}
                     />
-                    {showLabel && edge.label && (
-                      <text x={midX} y={midY - 5} textAnchor="middle" className="conn-edge-label">
-                        {edge.label.slice(0, 22)}
-                      </text>
+                    {showLabel && labelText && (
+                      <>
+                        <rect
+                          x={midX - Math.min(72, labelText.length * 3.4 + 8)}
+                          y={midY - 14}
+                          width={Math.min(144, labelText.length * 6.8 + 16)}
+                          height={15}
+                          rx={4}
+                          fill="#09090be6"
+                          stroke="#ffffff1a"
+                        />
+                        <text x={midX} y={midY - 3} textAnchor="middle" className="conn-edge-label">
+                          {labelText}
+                        </text>
+                      </>
                     )}
                   </g>
                 );
@@ -565,6 +613,11 @@ export function ConnectionMap({
                   transform={`translate(${node.x} ${node.y})`}
                   aria-label={`${node.title} ${node.subtitle}`}
                   onPointerDown={(e) => onNodePointerDown(e, node.key)}
+                  onClick={() => {
+                    if (nodeDragRef.current?.moved) return;
+                    setSelectedKey(node.key);
+                    if (node.device && onSelectDevice) onSelectDevice(node.device);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();

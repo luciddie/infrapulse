@@ -47,16 +47,17 @@ function DeviceDiagnostics({uid,apiKey,revision}:{uid:string;apiKey:string;revis
   <DiagnosticHistory uid={uid} apiKey={apiKey} revision={historyRevision+revision}/>
  </div>;
 }
-export function DiagnosticsPage({devices,apiKey,revision,initialUid=''}:{devices:DeviceOption[];apiKey:string;revision:number;initialUid?:string}){
+export function DiagnosticsPage({devices,apiKey,revision,initialUid='',authenticated=false}:{devices:DeviceOption[];apiKey:string;revision:number;initialUid?:string;authenticated?:boolean}){
  const [uid,setUid]=useState(initialUid);
  const eligible=devices.filter(d=>d.device_uid&&validUid(d.device_uid));
+ const canAccess=authenticated||Boolean(apiKey.trim());
  return <section className="diagnostic-stack">
-  <div className="hero"><span className="eyebrow">INFRASTRUCTURE / DIAGNOSTICS</span><h1>Diagnostics</h1><p>Recorded evidence, explicit active probes, incident hypotheses and saved snapshots.</p></div>
+  <div className="hero"><span className="eyebrow">OPERATIONS / DIAGNOSTICS</span><h1>Diagnostics</h1><p>Recorded evidence, explicit active probes, incident hypotheses and saved snapshots.</p></div>
   <div className="panel diagnostic-stack"><label>Diagnostic device<select aria-label="Diagnostic device" value={uid} onChange={e=>setUid(e.target.value)}>
    <option value="">Select a device</option>{eligible.map(d=><option key={d.device_uid} value={d.device_uid}>{d.display_name||d.hostname||d.ip_address} / {d.ip_address}</option>)}
   </select></label><p>Selection is limited to loaded inventory devices with a valid UUID.</p>
-  {!apiKey.trim()&&<p role="alert">Enter an API key in Settings to use diagnostics.</p>}</div>
-  {apiKey.trim()&&eligible.some(d=>d.device_uid===uid)&&<DeviceDiagnostics key={uid+':'+revision} uid={uid} apiKey={apiKey} revision={revision}/>}
+  {!canAccess&&<p role="alert">Enter an API key in Settings to use diagnostics.</p>}</div>
+  {canAccess&&eligible.some(d=>d.device_uid===uid)&&<DeviceDiagnostics key={uid+':'+revision} uid={uid} apiKey={apiKey} revision={revision}/>}
   <TopologyDiagnosticsPanel apiKey={apiKey} revision={revision} deviceUid={eligible.some(d=>d.device_uid===uid)?uid:undefined}/>
  </section>;
 }

@@ -229,9 +229,9 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
           Secret / Password (write-only)
           <input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
         </label>
-        <label className="consent" style={{ alignSelf: 'end' }}>
-          <input type="checkbox" checked={mockMode} onChange={(e) => setMockMode(e.target.checked)} />
-          Mock mode (RFC 5737 synthetic)
+        <label className="consent" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'end', paddingBottom: 10 }}>
+          <input type="checkbox" style={{ width: 'auto' }} checked={mockMode} onChange={(e) => setMockMode(e.target.checked)} />
+          <span>Mock mode (RFC 5737 synthetic)</span>
         </label>
         <div style={{ display: 'flex', alignItems: 'flex-end' }}>
           <button type="submit" disabled={busy || !name.trim()}>
