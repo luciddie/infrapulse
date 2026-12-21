@@ -64,7 +64,7 @@ def acquire_single_instance_lock(lock_path: Path | None = None):
     fh.write(str(os.getpid()))
     fh.flush()
     return fh
-AGENT_VERSION = "2.0.2"
+AGENT_VERSION = "2.1.0"
 logger = logging.getLogger("infrapulse.windows_agent")
 
 
