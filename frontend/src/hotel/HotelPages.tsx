@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, Building2, Check, FileText, Network, Phone, RefreshCw, Router, Server, Tv, Upload, Wifi } from 'lucide-react';
 import { MikroTikPanel } from '../integrations/MikroTikPanel';
 import { SwitchCollectorsPanel } from '../integrations/SwitchCollectorsPanel';
+import { IntegrationCenterPanel } from '../integrations/IntegrationCenterPanel';
 
 type RoomDevice = {
   id: number;
@@ -577,6 +578,7 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
       </div>
       {err && <p role="alert" className="notice">{err}</p>}
       {msg && <p role="status" className="panel">{msg}</p>}
+      <IntegrationCenterPanel apiKey={apiKey} revision={revision} />
       <MikroTikPanel apiKey={apiKey} revision={revision} />
       <SwitchCollectorsPanel apiKey={apiKey} revision={revision} />
 
