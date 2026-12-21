@@ -4,6 +4,7 @@ import {PassiveEvidence} from './PassiveEvidence';
 import {ActiveProbes} from './ActiveProbes';
 import {IncidentCorrelation} from './IncidentCorrelation';
 import {DiagnosticHistory} from './DiagnosticHistory';
+import {TopologyDiagnosticsPanel} from './TopologyDiagnosticsPanel';
 import type {DeviceOption,Passive,Correlation} from './types';
 import './diagnostics.css';
 
@@ -56,5 +57,6 @@ export function DiagnosticsPage({devices,apiKey,revision,initialUid=''}:{devices
   </select></label><p>Selection is limited to loaded inventory devices with a valid UUID.</p>
   {!apiKey.trim()&&<p role="alert">Enter an API key in Settings to use diagnostics.</p>}</div>
   {apiKey.trim()&&eligible.some(d=>d.device_uid===uid)&&<DeviceDiagnostics key={uid+':'+revision} uid={uid} apiKey={apiKey} revision={revision}/>}
+  <TopologyDiagnosticsPanel apiKey={apiKey} revision={revision} deviceUid={eligible.some(d=>d.device_uid===uid)?uid:undefined}/>
  </section>;
 }

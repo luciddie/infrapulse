@@ -14,6 +14,7 @@ from app.repositories.diagnostic_history import (
 from app.repositories.diagnostic_evidence import collect_passive
 from app.services.diagnostic_evidence import PassiveDiagnostics
 from app.services.incident_correlation import CorrelationResult, correlate
+from app.services.network_diagnostics import analyze_topology_diagnostics
 from app.services.active_diagnostics import (
     ProbeRequest, ProbeResult, ProbeRejected, run_probe,
 )
@@ -23,6 +24,22 @@ router = APIRouter(prefix="/api/diagnostics", tags=["Diagnostics"])
 
 def _error(status: int, detail: str):
     return HTTPException(status, detail, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/topology-analysis")
+def topology_diagnostics_analysis(
+    device_uid: UUID | None = Query(default=None),
+    hours: int = Query(default=24, ge=1, le=720),
+    limit: int = Query(default=50, ge=1, le=200),
+    response: Response = None,  # type: ignore[assignment]
+):
+    """Correlate open incidents with observed topology, dependencies, and event timeline."""
+    from app.database import SessionLocal
+
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
+    with SessionLocal() as db:
+        return analyze_topology_diagnostics(db, device_uid=device_uid, hours=hours, limit=limit)
 
 
 @router.get("/devices/{device_uid}", response_model=PassiveDiagnostics)
