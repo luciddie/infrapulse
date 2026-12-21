@@ -30,8 +30,8 @@ def test_topology_lab_full_synthetic_scenarios():
     l2 = client.get("/api/integration-sdk/l2/latest")
     assert l2.status_code == 200
     l2_snap = l2.json()["snapshot"]
-    assert l2_snap["access_port_count"] >= 2
-    assert l2_snap["trunk_port_count"] >= 1
+    assert l2_snap["correlation"]["access_port_bindings"] >= 2
+    assert l2_snap["correlation"]["uplink_ports"] >= 1
 
     # 2. Verify stale neighbor filtering vs include_stale=true
     topo_fresh = client.get("/api/topology/graph?include_stale=false").json()
