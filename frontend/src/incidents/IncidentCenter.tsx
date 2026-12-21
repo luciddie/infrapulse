@@ -142,7 +142,13 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
         if (!c.signal.aborted) setBusy(false);
       });
 
-    return () => c.abort();
+    const visibleIncidents = incidents.filter((inc) => {
+    if (statusFilter !== 'all' && inc.status !== statusFilter) return false;
+    if (severityFilter !== 'all' && (inc.severity ?? 'warning') !== severityFilter) return false;
+    return true;
+  });
+
+  return () => c.abort();
   }, [apiKey, revision, localRev, statusFilter, severityFilter, search]);
 
   async function runOperatorAction(id: number, action: 'acknowledge' | 'resolve') {
@@ -204,6 +210,12 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
       setError(err instanceof Error ? err.message : 'Notification test failed');
     }
   }
+
+  const visibleIncidents = incidents.filter((inc) => {
+    if (statusFilter !== 'all' && inc.status !== statusFilter) return false;
+    if (severityFilter !== 'all' && (inc.severity ?? 'warning') !== severityFilter) return false;
+    return true;
+  });
 
   return (
     <section className="incident-center">
@@ -323,13 +335,13 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
       <section className="panel workspace-table">
         <div className="panel-head">
           <div>
-            <h2>Device Incidents ({incidents.length})</h2>
+            <h2>Device Incidents ({visibleIncidents.length})</h2>
             <p>Deduplicated availability incidents with operator workflow</p>
           </div>
         </div>
-        {busy && incidents.length === 0 ? (
+        {busy && visibleIncidents.length === 0 ? (
           <p role="status">Loading incidents...</p>
-        ) : incidents.length === 0 ? (
+        ) : visibleIncidents.length === 0 ? (
           <p className="empty">No matching incidents recorded.</p>
         ) : (
           <div className="table-scroll">
@@ -347,7 +359,7 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
                 </tr>
               </thead>
               <tbody>
-                {incidents.map((inc) => (
+                {visibleIncidents.map((inc) => (
                   <tr key={inc.id}>
                     <td>#{inc.id}</td>
                     <td>
