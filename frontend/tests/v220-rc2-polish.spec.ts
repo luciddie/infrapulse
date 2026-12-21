@@ -96,6 +96,14 @@ test('v2.2.0-rc.2 UX polish: sidebar collapse, devices table & facets, tabbed in
   await inspector.getByRole('tab', { name: /Incidents/ }).click();
   await expect(inspector.getByText('High latency')).toBeVisible();
 
+  // An unavailable bundle must never be shown as an empty incident history.
+  await inspector.getByRole('button', { name: 'Close details' }).click();
+  await page.route('**/api/devices/1/details-bundle', (route) => route.fulfill({ status: 503 }));
+  await page.getByRole('row', { name: /Core Gateway/ }).click();
+  await inspector.getByRole('tab', { name: 'Incidents' }).click();
+  await expect(inspector.getByRole('alert')).toContainText('Device details are unavailable');
+  await expect(inspector.getByText('No incidents recorded for this device.')).toHaveCount(0);
+
   // Diagnostics accessible via session without manual API key prompt
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Diagnostics', exact: true }).click();
   await expect(page.getByText('Enter an API key')).toHaveCount(0);
