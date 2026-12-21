@@ -124,7 +124,7 @@ export function HotelRoomsPage({
   return (
     <section>
       <div className="hero">
-        <span className="eyebrow">COSMOS STAY / HOTEL ROOM MAPPING</span>
+        <span className="eyebrow">SITE / HOTEL ROOM MAPPING</span>
         <h1>Hotel Rooms</h1>
         <p>
           Hierarchy: Hotel / Building / Section / Floor / Room / Zone / Device. Bindings use
@@ -166,7 +166,7 @@ export function HotelRoomsPage({
           rows={4}
           value={csvText}
           onChange={(e) => setCsvText(e.target.value)}
-          placeholder="Cosmos Stay,Main,A,3,305,Guest Room,tv,AA:BB:CC:DD:EE:02,192.168.4.90,Gi1/0/6,Sber TV"
+          placeholder="Site-1,Main,A,3,305,Guest Room,tv,AA:BB:CC:DD:EE:02,192.168.4.90,Gi1/0/6,Room TV"
         />
         <button type="submit" disabled={!csvText.trim()}>
           Import CSV Registry
@@ -336,7 +336,7 @@ export function CategoryFleetPage({
   return (
     <section>
       <div className="hero">
-        <span className="eyebrow">COSMOS STAY / FLEET INVENTORY</span>
+        <span className="eyebrow">INFRASTRUCTURE / FLEET INVENTORY</span>
         <h1>{title}</h1>
         <p>Filtered live view for category: {category}</p>
       </div>
@@ -554,7 +554,7 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
         body: JSON.stringify({
           channel: 'internal',
           event_type: 'device_offline',
-          title: 'Cosmos Stay NOC Dry-Run',
+          title: 'InfraPulse NOC Dry-Run',
           message: 'Test notification verified',
           dry_run: true,
         }),
@@ -571,9 +571,9 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
   return (
     <section>
       <div className="hero">
-        <span className="eyebrow">COSMOS STAY / INTEGRATIONS & NOTIFICATIONS</span>
+        <span className="eyebrow">INFRASTRUCTURE / INTEGRATIONS &amp; NOTIFICATIONS</span>
         <h1>Integrations</h1>
-        <p>Read-only MikroTik RouterOS, ORIGO switch probing, and Notifications Center.</p>
+        <p>Read-only MikroTik, ORIGO, SNMP/LLDP/FDB collectors, and Notifications Center.</p>
       </div>
       {err && <p role="alert" className="notice">{err}</p>}
       {msg && <p role="status" className="panel">{msg}</p>}
@@ -592,7 +592,10 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
             </label>
             <button type="submit">Test Read-Only Scope</button>
           </form>
-          <pre style={{ overflowX: 'auto' }}>{JSON.stringify(statusData ?? {}, null, 2)}</pre>
+          <details className="raw-json-details" open>
+            <summary>Raw Integration Status JSON</summary>
+            <pre style={{ overflowX: 'auto' }}>{JSON.stringify(statusData ?? {}, null, 2)}</pre>
+          </details>
           <h3>Confirmed Topology Chains ({chains.length})</h3>
           {chains.length === 0 ? (
             <p className="empty">No confirmed topology observations recorded yet.</p>
@@ -753,16 +756,44 @@ export function ReportsPage({ apiKey, revision }: { apiKey: string; revision: nu
   return (
     <section>
       <div className="hero">
-        <span className="eyebrow">COSMOS STAY / REPORTS</span>
+        <span className="eyebrow">INFRASTRUCTURE / REPORTS</span>
         <h1>Reports</h1>
-        <p>Live Cosmos Stay infrastructure and room inventory summary.</p>
+        <p>Live infrastructure, device fleet, and site inventory summary.</p>
       </div>
       {err && <p role="alert" className="notice">{err}</p>}
+      {report && (
+        <div className="metrics" style={{ marginBottom: '16px' }}>
+          <article className="metric panel">
+            <div>
+              <strong>{String(report.site_name ?? 'Local Infrastructure')}</strong>
+              <span>Site Name</span>
+              <small>Profile: {String(report.deployment_profile ?? 'generic')}</small>
+            </div>
+          </article>
+          <article className="metric panel">
+            <div>
+              <strong>{String((report.devices as Record<string, unknown> | undefined)?.total ?? report.total_devices ?? '-')}</strong>
+              <span>Total Devices</span>
+              <small>Recorded inventory</small>
+            </div>
+          </article>
+          <article className="metric panel">
+            <div>
+              <strong>{String((report.rooms as Record<string, unknown> | undefined)?.total ?? report.total_rooms ?? '-')}</strong>
+              <span>Mapped Rooms</span>
+              <small>Site room registry</small>
+            </div>
+          </article>
+        </div>
+      )}
       <section className="panel settings">
         <h2>
-          <FileText size={18} /> Hotel Infrastructure Summary
+          <FileText size={18} /> Infrastructure Summary
         </h2>
-        <pre style={{ overflowX: 'auto' }}>{JSON.stringify(report ?? {}, null, 2)}</pre>
+        <details className="raw-json-details" open>
+          <summary>Raw Report JSON</summary>
+          <pre style={{ overflowX: 'auto' }}>{JSON.stringify(report ?? {}, null, 2)}</pre>
+        </details>
       </section>
     </section>
   );

@@ -350,7 +350,7 @@ export function AgentsPage({
               checked={authorized}
               onChange={(e) => setAuthorized(e.target.checked)}
             />
-            I am authorized to scan this hotel network segment.
+            I am authorized to scan this configured network segment.
           </label>
           <button type="submit" disabled={!selectedAgentId || !authorized || launchBusy}>
             {launchBusy ? 'Queueing...' : 'Start Agent Scan'}
