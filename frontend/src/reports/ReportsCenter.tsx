@@ -48,7 +48,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
   const [schedCadence, setSchedCadence] = useState<'daily' | 'weekly' | 'monthly'>('weekly');
   const [schedBusy, setSchedBusy] = useState(false);
   const [schedMsg, setSchedMsg] = useState('');
-  const [runs, setRuns] = useState<Array<{ id: number; schedule_id: number | null; report_type: string; export_format: string; status: string; row_count: number; error: string | null; generated_at: string | null }>>([]);
+  const [runs, setRuns] = useState<Array<{ id: number; schedule_id: number | null; report_type: string; export_format: string; status: string; row_count: number; error: string | null; generated_at: string | null; download_available?: boolean }>>([]);
   const [tick, setTick] = useState(0);
 
   const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
@@ -111,20 +111,18 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
     return () => c.abort();
   }, [apiKey, revision, tick]);
 
-  async function downloadReport(fmt: 'csv' | 'pdf') {
+  async function downloadFile(path: string, filename: string) {
     if (exporting) return;
     setExporting(true);
     setError('');
     try {
-      const p = buildParams(500);
-      p.set('format', fmt);
-      const r = await fetch(`/api/reports/export?${p}`, { headers, cache: 'no-store' });
+      const r = await fetch(path, { headers, cache: 'no-store' });
       if (!r.ok) throw new Error(`Export failed (${r.status})`);
       const blob = await r.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `infrapulse-${reportType}-report.${fmt}`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -134,6 +132,12 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
     } finally {
       setExporting(false);
     }
+  }
+
+  async function downloadReport(fmt: 'csv' | 'pdf') {
+    const p = buildParams(500);
+    p.set('format', fmt);
+    await downloadFile(`/api/reports/export?${p}`, `infrapulse-${reportType}-report.${fmt}`);
   }
 
   async function createSchedule(e: React.FormEvent) {
@@ -456,12 +460,13 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
                 <th>Status</th>
                 <th>Rows</th>
                 <th>Generated</th>
+                <th>Report</th>
               </tr>
             </thead>
             <tbody>
               {runs.length === 0 ? (
                 <tr>
-                  <td colSpan={6}>No report executions recorded yet.</td>
+                  <td colSpan={7}>No report executions recorded yet.</td>
                 </tr>
               ) : (
                 runs.map((r) => (
@@ -476,6 +481,18 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
                     </td>
                     <td>{r.row_count}</td>
                     <td>{r.generated_at ? new Date(r.generated_at).toLocaleString() : '-'}</td>
+                    <td>
+                      {r.download_available ? (
+                        <button
+                          type="button"
+                          disabled={exporting}
+                          aria-label={`Download archived report ${r.id}`}
+                          onClick={() => void downloadFile(`/api/reports/runs/${r.id}/download`, `infrapulse-report-${r.id}.${r.export_format}`)}
+                        >
+                          <Download size={14} /> Download
+                        </button>
+                      ) : <span className="muted">Unavailable</span>}
+                    </td>
                   </tr>
                 ))
               )}

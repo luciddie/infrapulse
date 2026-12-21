@@ -109,6 +109,11 @@ def test_operations_scheduler_executes_due_reports_and_integrations():
     assert runs.status_code == 200
     assert runs.json()["total"] == 1
     assert runs.json()["runs"][0]["status"] == "completed"
+    run = runs.json()["runs"][0]
+    assert run["download_available"] is True
+    archived = client.get(f"/api/reports/runs/{run['id']}/download")
+    assert archived.status_code == 200
+    assert "192.0.2.71" in archived.text
 
 
 def test_scheduled_collection_rechecks_network_policy(monkeypatch):
