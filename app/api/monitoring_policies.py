@@ -154,6 +154,26 @@ def delete_policy(policy_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/freshness")
-def monitoring_freshness(limit: int = 100, db: Session = Depends(get_db)):
+def monitoring_freshness(
+    limit: int = 100,
+    state: Literal["online", "offline", "unknown", "stale", "agent_unavailable", "monitoring_paused"] | None = None,
+    db: Session = Depends(get_db),
+):
     bounded = max(1, min(limit, 500))
-    return sched.compute_monitoring_freshness(db, limit=bounded)
+    data = sched.compute_monitoring_freshness(db, limit=bounded)
+    counts = {
+        "online": 0,
+        "offline": 0,
+        "unknown": 0,
+        "stale": 0,
+        "agent_unavailable": 0,
+        "monitoring_paused": 0,
+    }
+    for item in data["devices"]:
+        st = item.get("state")
+        if st in counts:
+            counts[st] += 1
+    devices = data["devices"]
+    if state is not None:
+        devices = [d for d in devices if d.get("state") == state]
+    return {"queue": data["queue"], "summary": counts, "devices": devices}
