@@ -10,3 +10,4 @@ pysnmp==7.1.34
 cryptography==51.0.1
 argon2-cffi==25.1.0
 paramiko==5.1.0
+fpdf2==2.8.3

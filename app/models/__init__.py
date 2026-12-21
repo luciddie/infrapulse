@@ -36,4 +36,4 @@ from app.models.auth import User, UserSession, AuthAuditLog
 from app.models.monitoring_policy import MonitoringPolicy
 from app.models.integration_sdk import IntegrationConnection, IntegrationCollectionRun
 from app.models.dashboard import DashboardLayout
-from app.models.report_schedule import ReportSchedule
+from app.models.report_schedule import ReportSchedule, ReportRun

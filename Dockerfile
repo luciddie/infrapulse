@@ -28,6 +28,7 @@ RUN apt-get update \
         iputils-ping \
         iproute2 \
         ca-certificates \
+        fonts-dejavu-core \
     && apt-get install -y --no-install-recommends --only-upgrade \
         libc-bin \
         libc6 \
