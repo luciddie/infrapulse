@@ -475,40 +475,62 @@ export function ConnectionMap({
             </marker>
           </defs>
           <g transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}>
-            {edges.map((edge) => {
-              const a = nodeMap.get(edge.from);
-              const b = nodeMap.get(edge.to);
-              if (!a || !b) return null;
-              const x1 = a.x + CARD_W;
-              const y1 = a.y + CARD_H / 2;
-              const x2 = b.x;
-              const y2 = b.y + CARD_H / 2;
-              const cpx = (x1 + x2) / 2;
-              const curveOffset = (edge.lane - 0.5) * 18;
-              const path = `M ${x1} ${y1} C ${cpx} ${y1 + curveOffset}, ${cpx} ${y2 - curveOffset}, ${x2} ${y2}`;
-              const isRelated = selectedKey === edge.from || selectedKey === edge.to;
-              const showLabel = (edge.confirmed && edges.length <= 32) || isRelated;
-              const midX = (x1 + x2) / 2;
-              const midY = (y1 + y2) / 2;
-              return (
-                <g key={edge.id}>
-                  <title>{`${a.title} → ${b.title} (${edge.label})`}</title>
-                  <path
-                    d={path}
-                    fill="none"
-                    stroke={edge.confirmed ? '#4ade80aa' : isRelated ? '#93c5fdcc' : '#64748b88'}
-                    strokeWidth={edge.confirmed || isRelated ? 2 : 1.4}
-                    strokeDasharray={edge.confirmed ? undefined : '5 4'}
-                    markerEnd={edge.confirmed ? 'url(#conn-arrow-confirmed)' : 'url(#conn-arrow)'}
-                  />
-                  {showLabel && edge.label && (
-                    <text x={midX} y={midY - 5} textAnchor="middle" className="conn-edge-label">
-                      {edge.label.slice(0, 22)}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
+            {(() => {
+              const highlightedEdges = new Set<string>();
+              if (selectedKey) {
+                const queue = [selectedKey];
+                const visited = new Set<string>([selectedKey]);
+                while (queue.length > 0) {
+                  const cur = queue.shift()!;
+                  for (const e of edges) {
+                    if (e.to === cur) {
+                      highlightedEdges.add(e.id);
+                      if (!visited.has(e.from)) {
+                        visited.add(e.from);
+                        queue.push(e.from);
+                      }
+                    } else if (e.from === selectedKey) {
+                      highlightedEdges.add(e.id);
+                    }
+                  }
+                }
+              }
+              return edges.map((edge) => {
+                const a = nodeMap.get(edge.from);
+                const b = nodeMap.get(edge.to);
+                if (!a || !b) return null;
+                const x1 = a.x + CARD_W;
+                const y1 = a.y + CARD_H / 2;
+                const x2 = b.x;
+                const y2 = b.y + CARD_H / 2;
+                const cpx = (x1 + x2) / 2;
+                const curveOffset = (edge.lane - 0.5) * 18;
+                const path = `M ${x1} ${y1} C ${cpx} ${y1 + curveOffset}, ${cpx} ${y2 - curveOffset}, ${x2} ${y2}`;
+                const isRelated = highlightedEdges.has(edge.id);
+                const dimmed = Boolean(selectedKey) && !isRelated;
+                const showLabel = (edge.confirmed && edges.length <= 32) || isRelated;
+                const midX = (x1 + x2) / 2;
+                const midY = (y1 + y2) / 2;
+                return (
+                  <g key={edge.id} style={dimmed ? { opacity: 0.25 } : undefined}>
+                    <title>{`${a.title} → ${b.title} (${edge.label})`}</title>
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke={edge.confirmed ? '#4ade80aa' : isRelated ? '#93c5fdcc' : '#64748b88'}
+                      strokeWidth={isRelated ? 2.4 : edge.confirmed ? 2 : 1.4}
+                      strokeDasharray={edge.confirmed ? undefined : '5 4'}
+                      markerEnd={edge.confirmed ? 'url(#conn-arrow-confirmed)' : 'url(#conn-arrow)'}
+                    />
+                    {showLabel && edge.label && (
+                      <text x={midX} y={midY - 5} textAnchor="middle" className="conn-edge-label">
+                        {edge.label.slice(0, 22)}
+                      </text>
+                    )}
+                  </g>
+                );
+              });
+            })()}
             {nodes.map((node) => {
               const isSelected = selectedKey === node.key;
               const palette =
