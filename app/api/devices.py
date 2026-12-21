@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
@@ -16,7 +17,9 @@ from app.models.device import Device
 from app.models.device_audit import DeviceAudit
 from app.models.device_ip_history import DeviceIpHistory
 from app.models.device_metadata import DeviceMetadataUpdate
+from app.models.health_check import HealthCheck
 from app.models.ip_conflict import IpConflict
+from app.models.scan_result import ScanResult
 from app.repositories.devices import (
     list_devices,
     count_devices, _device_filters
@@ -326,4 +329,162 @@ def list_ip_conflicts(
             }
             for c in rows
         ],
+    }
+
+
+class DeviceCsvImportRequest(BaseModel):
+    csv: str = Field(min_length=1, max_length=1_000_000)
+
+
+@router.get("/devices/{device_id}/intelligence")
+def get_device_intelligence(device_id: int, db: Session = Depends(get_db)):
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    tags = list(
+        db.scalars(
+            select(DeviceTag.tag).where(DeviceTag.device_id == device_id).order_by(DeviceTag.tag.asc())
+        ).all()
+    )
+    groups = [
+        {"id": g.id, "name": g.name}
+        for g in db.scalars(
+            select(DeviceGroup)
+            .join(DeviceGroupMember, DeviceGroupMember.group_id == DeviceGroup.id)
+            .where(DeviceGroupMember.device_id == device_id)
+            .order_by(DeviceGroup.name.asc())
+        ).all()
+    ]
+
+    manual_fields = {}
+    for field in ("display_name", "category", "site", "location", "floor", "zone", "asset_tag", "notes"):
+        val = getattr(device, field, None)
+        if val is not None and str(val).strip() != "":
+            manual_fields[field] = val
+
+    auto_fields = {
+        "ip_address": device.ip_address,
+        "mac_address": device.mac_address,
+        "hostname": device.hostname,
+        "vendor": device.vendor,
+        "status": device.status,
+        "first_seen": device.first_seen,
+        "last_seen": device.last_seen,
+    }
+
+    ip_history_count = db.scalar(
+        select(func.count(DeviceIpHistory.id)).where(DeviceIpHistory.device_id == device_id)
+    ) or 0
+    audit_count = db.scalar(
+        select(func.count(DeviceAudit.id)).where(DeviceAudit.device_id == device_id)
+    ) or 0
+    health_count = db.scalar(
+        select(func.count(HealthCheck.id)).where(HealthCheck.device_id == device_id)
+    ) or 0
+    scan_count = db.scalar(
+        select(func.count(ScanResult.id)).where(ScanResult.ip_address == device.ip_address)
+    ) or 0
+
+    return {
+        "device": serialize_device(device),
+        "tags": tags,
+        "groups": groups,
+        "provenance": {
+            "auto_fields": auto_fields,
+            "manual_fields": manual_fields,
+            "manual_override_active": bool(manual_fields),
+        },
+        "discovery_summary": {
+            "ip_history_entries": ip_history_count,
+            "audit_entries": audit_count,
+            "health_checks": health_count,
+            "scan_observations": scan_count,
+        },
+    }
+
+
+@router.post("/devices/import-csv")
+def import_devices_csv(payload: DeviceCsvImportRequest, db: Session = Depends(get_db)):
+    reader = csv.DictReader(io.StringIO(payload.csv.strip()))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV header row is required")
+
+    processed = 0
+    updated = 0
+    skipped = 0
+    not_found: list[str] = []
+
+    editable = ("display_name", "category", "site", "location", "floor", "zone", "asset_tag", "notes")
+    for row in reader:
+        processed += 1
+        if processed > 5000:
+            raise HTTPException(status_code=400, detail="CSV import exceeds 5000 rows limit")
+        mac = (row.get("mac_address") or "").strip().lower()
+        ip = (row.get("ip_address") or "").strip()
+
+        device = None
+        if mac:
+            device = db.scalar(select(Device).where(func.lower(Device.mac_address) == mac))
+        if device is None and ip:
+            device = db.scalar(select(Device).where(Device.ip_address == ip))
+        if device is None:
+            not_found.append(ip or mac or f"row:{processed}")
+            skipped += 1
+            continue
+
+        changes: dict[str, dict[str, str | None]] = {}
+        for field in editable:
+            raw_val = row.get(field)
+            if raw_val is None:
+                continue
+            val = raw_val.strip()
+            if not val:
+                continue
+            prev = getattr(device, field, None)
+            if prev != val:
+                changes[field] = {"before": prev, "after": val}
+                setattr(device, field, val)
+
+        raw_tags = (row.get("tags") or "").strip()
+        if raw_tags:
+            existing_tags = set(
+                db.scalars(select(DeviceTag.tag).where(DeviceTag.device_id == device.id)).all()
+            )
+            for part in raw_tags.replace("|", ";").split(";"):
+                t = part.strip()[:64]
+                if t and t not in existing_tags:
+                    db.add(DeviceTag(device_id=device.id, tag=t))
+                    existing_tags.add(t)
+                    changes.setdefault("tags_added", {"before": None, "after": t})
+
+        group_name = (row.get("group") or "").strip()[:80]
+        if group_name:
+            grp = db.scalar(select(DeviceGroup).where(DeviceGroup.name == group_name))
+            if grp is None:
+                grp = DeviceGroup(name=group_name, description="Created by CSV import")
+                db.add(grp)
+                db.flush()
+            already_member = db.scalar(
+                select(DeviceGroupMember.id).where(
+                    DeviceGroupMember.group_id == grp.id,
+                    DeviceGroupMember.device_id == device.id,
+                )
+            )
+            if already_member is None:
+                db.add(DeviceGroupMember(group_id=grp.id, device_id=device.id))
+                changes["group_added"] = {"before": None, "after": group_name}
+
+        if changes:
+            db.add(DeviceAudit(device_id=device.id, action="csv_import_updated", changes=changes))
+            updated += 1
+        else:
+            skipped += 1
+
+    db.commit()
+    return {
+        "processed": processed,
+        "updated": updated,
+        "skipped": skipped,
+        "not_found": not_found[:50],
     }
