@@ -34,6 +34,10 @@ type MapEdge = {
   label: string;
   confirmed: boolean;
   lane: number;
+  source?: string;
+  vlan?: string;
+  observedAt?: string;
+  stale?: boolean;
 };
 
 const CARD_W = 216;
@@ -147,7 +151,7 @@ export function ConnectionMap({
       devices.filter((d) => d.mac_address).map((d) => [d.mac_address!.toLowerCase(), d]),
     );
 
-    const confirmedEdgesRaw: Array<{ from: string; to: string; label: string }> = [];
+    const confirmedEdgesRaw: Array<{ from: string; to: string; label: string; source?: string; vlan?: string; observedAt?: string; stale?: boolean }> = [];
 
     for (const ch of chains) {
       const src = String(ch.source_node ?? '').trim();
@@ -157,6 +161,10 @@ export function ConnectionMap({
           from: src,
           to: dst,
           label: String(ch.switch_port ?? ch.source ?? 'link'),
+          source: String(ch.source ?? 'topology'),
+          vlan: ch.vlan_id ? String(ch.vlan_id) : undefined,
+          observedAt: ch.observed_at ? String(ch.observed_at) : undefined,
+          stale: Boolean(ch.stale),
         });
       }
     }
@@ -170,6 +178,9 @@ export function ConnectionMap({
           from: sw,
           to: target,
           label: b.vlan_id ? `${b.port} · VLAN ${b.vlan_id}` : String(b.port ?? 'FDB'),
+          source: 'l2_fdb',
+          vlan: b.vlan_id ? String(b.vlan_id) : undefined,
+          observedAt: l2Snap?.collected_at ? String(l2Snap.collected_at) : undefined,
         });
       }
     }
@@ -180,7 +191,13 @@ export function ConnectionMap({
       for (const a of mkArp.slice(0, 60)) {
         const ip = String(a.address ?? '').trim();
         if (ip && ip !== mkHost) {
-          confirmedEdgesRaw.push({ from: mkHost, to: ip, label: String(a.interface ?? 'ARP') });
+          confirmedEdgesRaw.push({
+            from: mkHost,
+            to: ip,
+            label: String(a.interface ?? 'ARP'),
+            source: 'mikrotik_arp',
+            observedAt: mkSnap?.collected_at ? String(mkSnap.collected_at) : undefined,
+          });
         }
       }
     }
@@ -517,9 +534,9 @@ export function ConnectionMap({
                     <path
                       d={path}
                       fill="none"
-                      stroke={edge.confirmed ? '#4ade80aa' : isRelated ? '#93c5fdcc' : '#64748b88'}
+                      stroke={edge.stale ? '#f59e0baa' : edge.confirmed ? '#4ade80aa' : isRelated ? '#93c5fdcc' : '#64748b88'}
                       strokeWidth={isRelated ? 2.4 : edge.confirmed ? 2 : 1.4}
-                      strokeDasharray={edge.confirmed ? undefined : '5 4'}
+                      strokeDasharray={edge.confirmed && !edge.stale ? undefined : '5 4'}
                       markerEnd={edge.confirmed ? 'url(#conn-arrow-confirmed)' : 'url(#conn-arrow)'}
                     />
                     {showLabel && edge.label && (
@@ -584,8 +601,43 @@ export function ConnectionMap({
       <div className="topology-legend">
         <span><i style={{ background: '#4ade80' }} />Router / Switch / Server</span>
         <span><i style={{ background: '#60a5fa' }} />AP / Phone / TV / Endpoint</span>
+        <span><i style={{ background: '#f59e0b' }} />Stale link</span>
         <span><i style={{ background: '#f87171' }} />Offline</span>
       </div>
+
+      {selectedKey && nodeMap.has(selectedKey) && (
+        <div className="panel" style={{ padding: 14 }}>
+          {(() => {
+            const sel = nodeMap.get(selectedKey)!;
+            const relEdges = edges.filter((e) => e.from === selectedKey || e.to === selectedKey);
+            return (
+              <>
+                <div className="panel-head">
+                  <div>
+                    <strong>{sel.title}</strong>
+                    <small>{sel.subtitle} · {sel.meta}</small>
+                  </div>
+                  <button type="button" onClick={() => setSelectedKey(null)}>
+                    Clear focus
+                  </button>
+                </div>
+                {relEdges.length > 0 && (
+                  <div style={{ display: 'grid', gap: 6, marginTop: 10 }}>
+                    {relEdges.slice(0, 8).map((e) => (
+                      <small key={e.id}>
+                        {e.from} → {e.to} · {e.label}
+                        {e.vlan ? ` · VLAN ${e.vlan}` : ''} ·{' '}
+                        {e.confirmed ? (e.stale ? 'Confirmed (stale)' : 'Confirmed') : 'Inferred'}
+                        {e.source ? ` · ${e.source}` : ''}
+                      </small>
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
     </div>
   );
 }
