@@ -217,6 +217,7 @@ def _device_filters(
     floor: str | None = None,
     zone: str | None = None,
     category: str | None = None,
+    vendor: str | None = None,
     tag: str | None = None,
     group_id: int | None = None,
 ):
@@ -242,6 +243,8 @@ def _device_filters(
         filters.append(Device.zone == zone.strip())
     if category and category.strip():
         filters.append(Device.category == category.strip())
+    if vendor and vendor.strip():
+        filters.append(Device.vendor == vendor.strip())
     if tag and tag.strip():
         filters.append(
             Device.id.in_(
@@ -268,6 +271,7 @@ def list_devices(
     floor: str | None = None,
     zone: str | None = None,
     category: str | None = None,
+    vendor: str | None = None,
     tag: str | None = None,
     group_id: int | None = None,
     sort: str = "id",
@@ -293,6 +297,7 @@ def list_devices(
                 floor=floor,
                 zone=zone,
                 category=category,
+                vendor=vendor,
                 tag=tag,
                 group_id=group_id,
             )
@@ -313,6 +318,7 @@ def count_devices(
     floor: str | None = None,
     zone: str | None = None,
     category: str | None = None,
+    vendor: str | None = None,
     tag: str | None = None,
     group_id: int | None = None,
 ) -> int:
@@ -324,6 +330,7 @@ def count_devices(
             floor=floor,
             zone=zone,
             category=category,
+            vendor=vendor,
             tag=tag,
             group_id=group_id,
         )

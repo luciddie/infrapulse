@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.report_schedule import ReportSchedule
+from app.models.report_schedule import ReportRun, ReportSchedule
 from app.services.reports import (
     build_report,
     compute_next_run,
@@ -186,6 +186,27 @@ def update_report_schedule(
     return {"schedule": _serialize_schedule(row)}
 
 
+@router.get("/runs")
+def list_report_runs(limit: int = Query(default=30, ge=1, le=200), db: Session = Depends(get_db)):
+    rows = list(db.scalars(select(ReportRun).order_by(ReportRun.generated_at.desc(), ReportRun.id.desc()).limit(limit)))
+    return {
+        "total": len(rows),
+        "runs": [
+            {
+                "id": r.id,
+                "schedule_id": r.schedule_id,
+                "report_type": r.report_type,
+                "export_format": r.export_format,
+                "status": r.status,
+                "row_count": r.row_count,
+                "error": r.error,
+                "generated_at": r.generated_at.isoformat() if r.generated_at else None,
+            }
+            for r in rows
+        ],
+    }
+
+
 @router.post("/schedules/{schedule_id}/run")
 def run_report_schedule_now(schedule_id: int, db: Session = Depends(get_db)):
     row = db.get(ReportSchedule, schedule_id)
@@ -202,6 +223,16 @@ def run_report_schedule_now(schedule_id: int, db: Session = Depends(get_db)):
     row.last_run_at = now
     row.last_row_count = len(report["rows"])
     row.next_run_at = compute_next_run(row.cadence, now) if row.enabled else None
+    db.add(
+        ReportRun(
+            schedule_id=row.id,
+            report_type=row.report_type,
+            export_format=row.export_format,
+            status="completed",
+            row_count=row.last_row_count,
+            generated_at=now,
+        )
+    )
     db.commit()
     db.refresh(row)
     return {"schedule": _serialize_schedule(row), "generated_rows": row.last_row_count}

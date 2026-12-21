@@ -42,6 +42,7 @@ from app.services.scheduler import scheduler
 from app.services.collection_lifecycle import collection_scheduler
 from app.services.retention_scheduler import retention_scheduler
 from app.services.monitoring_scheduler import agent_monitoring_scheduler
+from app.services.operations_scheduler import operations_scheduler
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -54,19 +55,21 @@ async def lifespan(app: FastAPI):
             agent_monitoring_scheduler.start()
         if settings.monitoring_enabled:
             scheduler.start()
+        operations_scheduler.start()
         yield
     finally:
-        try:
-            agent_monitoring_scheduler.stop()
-        finally:
+        for stop_fn in (
+            operations_scheduler.stop,
+            agent_monitoring_scheduler.stop,
+            retention_scheduler.stop,
+            collection_scheduler.stop,
+            scheduler.stop,
+        ):
             try:
-                retention_scheduler.stop()
-            finally:
-                try:
-                    collection_scheduler.stop()
-                finally:
-                    scheduler.stop()
-                    MONITORING_ENABLED.set(0)
+                stop_fn()
+            except Exception:
+                pass
+        MONITORING_ENABLED.set(0)
 
 app = FastAPI(
     title="InfraPulse",

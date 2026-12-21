@@ -42,6 +42,7 @@ class BulkDeviceOperation(BaseModel):
 
 
 @router.get("/groups")
+@router.get("/asset-groups")
 def list_groups(db: Session = Depends(get_db)):
     groups = db.scalars(select(DeviceGroup).order_by(DeviceGroup.name.asc())).all()
     counts = dict(

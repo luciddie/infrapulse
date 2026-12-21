@@ -277,6 +277,7 @@ def seed_topology_lab_scenario(db: Session) -> dict:
     db.flush()
 
     for dev in (created["192.0.2.11"], created["192.0.2.50"]):
+        dev.status = "offline"
         for _ in range(3):
             db.add(HealthCheck(device_id=dev.id, status="no_response", latency_ms=None))
     db.flush()

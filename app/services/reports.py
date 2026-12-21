@@ -264,14 +264,38 @@ def build_report(
     raise ValueError(f"Unsupported report_type '{report_type}'")
 
 
+def _csv_safe_cell(val: object) -> str:
+    if val is None:
+        return ""
+    s = str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 def render_report_csv(report: dict) -> bytes:
     buf = io.StringIO()
     writer = csv.writer(buf)
     columns = report["columns"]
     writer.writerow(columns)
     for row in report["rows"]:
-        writer.writerow(["" if row.get(col) is None else str(row.get(col)) for col in columns])
+        writer.writerow([_csv_safe_cell(row.get(col)) for col in columns])
     return buf.getvalue().encode("utf-8")
+
+
+def _find_unicode_ttf() -> str | None:
+    import os
+
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 def _pdf_escape(text: str) -> str:
@@ -280,19 +304,37 @@ def _pdf_escape(text: str) -> str:
 
 
 def render_report_pdf(report: dict) -> bytes:
-    """Minimal self-contained PDF 1.4 renderer without external binary dependencies."""
+    """Render PDF with full UTF-8 / Cyrillic support via fpdf2 + TrueType font when available."""
     lines: list[str] = [
-        f"InfraPulse - {report['title']}",
+        f"InfraPulse — {report['title']}",
         f"Generated: {report['generated_at']} | Window: {report['window']} | Rows: {len(report['rows'])}",
         "-" * 92,
         " | ".join(report["columns"]),
         "-" * 92,
     ]
-    for row in report["rows"][:80]:
-        vals = [str(row.get(col) if row.get(col) is not None else "-")[:24] for col in report["columns"]]
+    for row in report["rows"][:150]:
+        vals = [str(row.get(col) if row.get(col) is not None else "-")[:28] for col in report["columns"]]
         lines.append(" | ".join(vals))
 
-    # Paginate 42 lines per page
+    ttf_path = _find_unicode_ttf()
+    if ttf_path:
+        try:
+            from fpdf import FPDF
+
+            pdf = FPDF(orientation="L", unit="mm", format="A4")
+            pdf.set_auto_page_break(auto=True, margin=12)
+            pdf.add_page()
+            pdf.add_font("DejaVu", "", ttf_path)
+            pdf.set_font("DejaVu", size=12)
+            pdf.cell(0, 8, lines[0], new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("DejaVu", size=8)
+            for line in lines[1:]:
+                pdf.multi_cell(0, 4.5, line)
+            return bytes(pdf.output())
+        except Exception:
+            pass
+
+    # Fallback ASCII PDF 1.4 renderer
     pages_lines = [lines[i : i + 42] for i in range(0, max(1, len(lines)), 42)]
     objects: list[bytes] = []
     page_obj_ids: list[int] = []

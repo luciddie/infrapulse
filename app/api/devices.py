@@ -97,6 +97,7 @@ def get_devices(
     floor: str | None = Query(default=None, max_length=40, pattern=r"^[^\x00]*$"),
     zone: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
     category: str | None = Query(default=None, max_length=80, pattern=r"^[^\x00]*$"),
+    vendor: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
     tag: str | None = Query(default=None, max_length=64, pattern=r"^[^\x00]*$"),
     group_id: int | None = Query(default=None, ge=1),
     sort: Literal["id", "ip", "hostname", "vendor", "last_seen", "status"] = "id",
@@ -113,6 +114,7 @@ def get_devices(
         floor=floor,
         zone=zone,
         category=category,
+        vendor=vendor,
         tag=tag,
         group_id=group_id,
         sort=sort,
@@ -129,6 +131,7 @@ def get_devices(
             floor=floor,
             zone=zone,
             category=category,
+            vendor=vendor,
             tag=tag,
             group_id=group_id,
         ),
@@ -183,6 +186,108 @@ def export_devices(
                           value.startswith(("\t", "\r", "\n"))) else value
                          for key, value in row_out.items()})
     return Response("\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8", headers=headers)
+
+
+@router.get("/devices/facets")
+def get_device_facets(db: Session = Depends(get_db)):
+    """Return distinct vendors, categories, and sites for inventory filters."""
+    vendors = [
+        v for v in db.scalars(select(Device.vendor).where(Device.vendor.is_not(None)).distinct().order_by(Device.vendor.asc()))
+        if v and v.strip()
+    ]
+    categories = [
+        c for c in db.scalars(select(Device.category).where(Device.category.is_not(None)).distinct().order_by(Device.category.asc()))
+        if c and c.strip()
+    ]
+    sites = [
+        s for s in db.scalars(select(Device.site).where(Device.site.is_not(None)).distinct().order_by(Device.site.asc()))
+        if s and s.strip()
+    ]
+    return {"vendors": vendors, "categories": categories, "sites": sites}
+
+
+@router.get("/devices/{device_id}/details-bundle")
+def get_device_details_bundle(device_id: int, db: Session = Depends(get_db)):
+    """Return interfaces, topology connections, and associated incidents for Device Inspector."""
+    from app.models.incident import Incident
+    from app.models.topology import NeighborObservation, NetworkInterface
+
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    ifaces = list(
+        db.scalars(
+            select(NetworkInterface)
+            .where(NetworkInterface.device_id == device_id)
+            .order_by(NetworkInterface.name.asc())
+            .limit(100)
+        )
+    )
+    iface_ids = [i.id for i in ifaces]
+    iface_by_id = {i.id: i for i in ifaces}
+
+    cond = (
+        or_(NeighborObservation.local_interface_id.in_(iface_ids), NeighborObservation.remote_device_id == device_id)
+        if iface_ids
+        else (NeighborObservation.remote_device_id == device_id)
+    )
+    neighbors = list(
+        db.scalars(
+            select(NeighborObservation)
+            .where(cond)
+            .limit(100)
+        )
+    )
+    connections = [
+        {
+            "protocol": obs.protocol,
+            "local_port": iface_by_id[obs.local_interface_id].name if obs.local_interface_id in iface_by_id else obs.remote_port_id,
+            "remote_name": obs.remote_system_name or obs.remote_management_address or obs.remote_chassis_id,
+            "remote_port": obs.remote_port_id,
+            "remote_device_id": obs.remote_device_id,
+            "last_seen": obs.last_seen.isoformat() if obs.last_seen else None,
+        }
+        for obs in neighbors
+    ]
+
+    incidents = list(
+        db.scalars(
+            select(Incident)
+            .where(Incident.device_id == device_id)
+            .order_by(Incident.started_at.desc())
+            .limit(20)
+        )
+    )
+
+    return {
+        "device_id": device_id,
+        "interfaces": [
+            {
+                "id": i.id,
+                "name": i.name,
+                "mac_address": i.mac_address,
+                "admin_status": i.admin_status,
+                "oper_status": i.oper_status,
+                "speed_bps": i.speed_bps,
+                "last_seen": i.last_seen.isoformat() if i.last_seen else None,
+            }
+            for i in ifaces
+        ],
+        "connections": connections,
+        "incidents": [
+            {
+                "id": inc.id,
+                "status": inc.status,
+                "severity": inc.severity,
+                "reason": inc.reason,
+                "started_at": inc.started_at.isoformat() if inc.started_at else None,
+                "resolved_at": inc.resolved_at.isoformat() if inc.resolved_at else None,
+                "acknowledged_by": inc.acknowledged_by,
+            }
+            for inc in incidents
+        ],
+    }
 
 
 @router.get("/devices/summary")
