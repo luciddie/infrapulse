@@ -374,7 +374,7 @@ def get_device_intelligence(device_id: int, db: Session = Depends(get_db)):
     }
 
     ip_history_count = db.scalar(
-        select(func.count(DeviceIpHistory.id)).where(DeviceIpHistory.device_uid == device.device_uid)
+        select(func.count(DeviceIpHistory.id)).where(DeviceIpHistory.device_id == device_id)
     ) or 0
     audit_count = db.scalar(
         select(func.count(DeviceAudit.id)).where(DeviceAudit.device_id == device_id)
