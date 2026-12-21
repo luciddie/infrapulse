@@ -1,6 +1,7 @@
 """Tests for v2.1.0 Stage 2: Incident Center workflow, correlation, maintenance suppression, and notifications."""
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -47,16 +48,18 @@ def test_incident_center_workflow_maintenance_and_correlation():
 
         # Put ap2 in active maintenance window
         now = datetime.now(timezone.utc)
+        w_uid = uuid4()
         mw = MaintenanceWindow(
-            target_type="device",
-            device_uid=ap2.device_uid,
+            window_uid=w_uid,
+            created_at=now - timedelta(minutes=5),
             starts_at=now - timedelta(minutes=5),
             ends_at=now + timedelta(minutes=30),
+            target_type="device",
             reason="Lab maintenance",
         )
         db.add(mw)
         db.flush()
-        db.add(MaintenanceTarget(window_uid=mw.window_uid, device_uid=ap2.device_uid))
+        db.add(MaintenanceTarget(window_uid=w_uid, device_uid=ap2.device_uid))
 
         # Insert 3 consecutive failures for each device
         for dev in (sw, ap1, ap2):
