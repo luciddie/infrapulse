@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.0 - Reliable Agent Runtime, Monitoring Scheduler & Integration Engine
+
+### Phase 3: ORIGO, SNMP, LLDP & FDB Collectors
+- Read-only `OrigoConnector`, `SnmpSdkConnector`, `LldpSdkConnector`, and `FdbSdkConnector` (`app/integrations/network_collectors.py`) supporting SNMPv2c/v3 and pinned-host-key ORIGO SSH (`ORIGO_READONLY_COMMANDS`).
+- Unified Layer-2 switch correlation (`app/services/switch_correlation.py`) matching `fdb_entry` MACs to `devices`, separating multi-MAC uplink/trunk ports from single-MAC access ports, and exposing `GET /api/integration-sdk/l2/latest`.
+- `WindowsAgent` (`agent/windows_agent.py`) and `/api/agent-runtime/jobs/{job_uid}/collector-results` support for `origo`, `snmp`, `lldp`, and `fdb` collector jobs.
+- Obsidian UI `SwitchCollectorsPanel` (`frontend/src/integrations/SwitchCollectorsPanel.tsx`) inside `Integrations` with FDB, LLDP, Interfaces, VLANs, and PoE tabs, plus `docs/SWITCH_COLLECTORS.md`.
+
+### Phase 2: MikroTik Live Integration
+- Read-only `MikroTikConnector` (`app/integrations/mikrotik.py`) for RouterOS v7 via SSH (`paramiko`, host-key fingerprint pinning) and REST API (`httpx`, TLS verification), with fixed read-only command/path allowlists and secret redaction.
+- Typed `collector_collect` agent job lifecycle (`agent_jobs.connection_id`, `POST /api/agent-runtime/jobs/{job_uid}/collector-results`), local `credential_ref` resolution in `agent/windows_agent.py` (secrets never leave the agent), and absolute `execution_timeout` enforcement across `/lease-heartbeat` and `ping_batch`.
+- `MultiFernet` credential key rotation (`INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`, `rotate_encrypted_credentials`) in `app/services/credentials.py`.
+- `correlate_mikrotik_observations` (`app/services/mikrotik_correlation.py`) with MAC-first device matching, `DeviceIpHistory` tracking, manual metadata preservation, `configured` vs `observed` VLAN separation, and segmentation findings (`GET /api/integration-sdk/mikrotik/latest`).
+- Obsidian UI `MikroTikPanel` (`frontend/src/integrations/MikroTikPanel.tsx`) inside `Integrations` with connection management, Test Connection, Collect Now, DHCP/ARP/Interfaces/VLAN/Bridge Hosts/HotSpot tables, and segmentation findings, plus `docs/MIKROTIK_COLLECTOR.md`.
+- Database migration `f3a4b5c6d7e8` (`down_revision = e2f3a4b5c6d7`).
+
+### Phase 1: Reliable Agent Runtime & Integration Engine
+
+- Reliable Agent Job Lifecycle (`agent_jobs` fields `attempt_count`, `max_attempts`, `execution_timeout`, `lease_expires_at`, `last_progress_at`, `next_retry_at`, `failure_reason`, `policy_id`), `/lease-heartbeat` endpoint, exponential retry backoff, terminal `failed` state, and per-job-type timeouts.
+- Automatic Agent Monitoring Scheduler (`monitoring_policies`, `AgentMonitoringScheduler` with PostgreSQL advisory leader lock, maintenance window exclusion, queue backpressure, deduplication, and `GET /api/monitoring-policies/freshness` separating `online`, `offline`, `unknown`, `stale`, `agent_unavailable`, and `monitoring_paused`).
+- Universal Integration SDK (`app/integrations/sdk.py`, `integration_connections`, `integration_collection_runs`, Fernet-encrypted credentials).
+- Obsidian UI: Monitoring Policies & Data Freshness panels, job attempt/timeout/failure columns in Network Agents, and sidebar word-wrap fix.
+- Database migration `e2f3a4b5c6d7` (`down_revision = d1e2f3a4b5c6`).
+
 ## 1.9.1 - Authentication & Session Management
 
 - Web UI authentication and PostgreSQL-backed session management (`users`, `user_sessions`, `auth_audit_logs`) with Argon2id password hashing (`argon2-cffi==25.1.0`).

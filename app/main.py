@@ -24,6 +24,8 @@ from app.api.agents import router as agents_router, runtime_router as agent_runt
 from app.api.hotel import router as hotel_router, classify_router as device_classify_router
 from app.api.integrations import router as integrations_router
 from app.api.auth import router as auth_router
+from app.api.monitoring_policies import router as monitoring_policies_router
+from app.api.integrations_sdk import router as integrations_sdk_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
 from app.api.metrics import router as metrics_router
@@ -35,6 +37,7 @@ from app.metrics import MONITORING_ENABLED, MONITORING_INTERVAL_SECONDS
 from app.services.scheduler import scheduler
 from app.services.collection_lifecycle import collection_scheduler
 from app.services.retention_scheduler import retention_scheduler
+from app.services.monitoring_scheduler import agent_monitoring_scheduler
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -43,18 +46,23 @@ async def lifespan(app: FastAPI):
     try:
         collection_scheduler.start(settings.collection_profiles_json.get_secret_value())
         retention_scheduler.start()
+        if settings.agent_monitoring_scheduler_enabled:
+            agent_monitoring_scheduler.start()
         if settings.monitoring_enabled:
             scheduler.start()
         yield
     finally:
         try:
-            retention_scheduler.stop()
+            agent_monitoring_scheduler.stop()
         finally:
             try:
-                collection_scheduler.stop()
+                retention_scheduler.stop()
             finally:
-                scheduler.stop()
-                MONITORING_ENABLED.set(0)
+                try:
+                    collection_scheduler.stop()
+                finally:
+                    scheduler.stop()
+                    MONITORING_ENABLED.set(0)
 
 app = FastAPI(
     title="InfraPulse",
@@ -106,6 +114,8 @@ app.include_router(hotel_router, dependencies=[Depends(require_api_key)])
 app.include_router(device_classify_router, dependencies=[Depends(require_api_key)])
 app.include_router(integrations_router, dependencies=[Depends(require_api_key)])
 app.include_router(auth_router)
+app.include_router(monitoring_policies_router, dependencies=[Depends(require_api_key)])
+app.include_router(integrations_sdk_router, dependencies=[Depends(require_api_key)])
 app.include_router(agent_runtime_router)
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
 app.include_router(metrics_router)

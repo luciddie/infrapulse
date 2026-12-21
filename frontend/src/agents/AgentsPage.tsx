@@ -42,6 +42,10 @@ type AgentJob = {
   resolve_dns: boolean;
   segment_prefix: number | null;
   status: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed';
+  attempt_count?: number;
+  max_attempts?: number;
+  execution_timeout?: number;
+  failure_reason?: string | null;
   cancel_requested: boolean;
   progress_done: number;
   progress_total: number;
@@ -464,6 +468,9 @@ export function AgentsPage({
                   <th>Target</th>
                   <th>Mode</th>
                   <th>Status</th>
+                  <th>Attempts</th>
+                  <th>Timeout</th>
+                  <th>Failure Reason</th>
                   <th>Progress</th>
                   <th>Current Segment</th>
                   <th>Online Found</th>
@@ -476,6 +483,9 @@ export function AgentsPage({
                     <td>{j.target_cidr}</td>
                     <td>{j.job_type}</td>
                     <td>{j.status}</td>
+                    <td>{j.attempt_count ?? 0}/{j.max_attempts ?? 3}</td>
+                    <td>{j.execution_timeout ?? 45}s</td>
+                    <td>{j.failure_reason ?? '-'}</td>
                     <td>
                       {j.progress_done}/{j.progress_total} ({j.progress_percent}%)
                     </td>

@@ -9,3 +9,4 @@ prometheus-client==0.26.0
 pysnmp==7.1.34
 cryptography==50.0.2
 argon2-cffi==25.1.0
+paramiko==5.1.0

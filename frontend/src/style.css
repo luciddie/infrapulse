@@ -47,7 +47,7 @@ main>section.inspector{position:fixed;max-height:calc(100dvh - 100px);overflow:a
 .device-audit .actions{display:flex;flex-wrap:wrap;gap:8px}
 
 /* Keep every navigation entry reachable on shorter desktop viewports. */
-@media(min-width:651px){aside .brand,aside .side-status,aside .side-user{flex-shrink:0}aside nav{min-height:0;overflow-y:auto;overflow-x:hidden;flex:0 1 auto;padding:2px 3px 4px;scroll-padding-block:4px}aside nav button{min-width:0;overflow-wrap:break-word;word-break:normal;text-align:left}aside nav button svg{flex-shrink:0}}
+@media(min-width:651px){aside .brand,aside .side-status,aside .side-user{flex-shrink:0}aside nav{min-height:0;overflow-y:auto;overflow-x:hidden;flex:0 1 auto;padding:2px 3px 4px;scroll-padding-block:4px}aside nav button{min-width:0;padding:11px 12px;font-size:13px;overflow-wrap:normal;word-break:normal;white-space:normal;text-align:left}aside nav button svg{flex-shrink:0}}
 
 /* VLAN evidence cells retain explicit state and stay readable on narrow screens. */
 .vlan-workspace .inventory-tools input{width:100%;min-width:0;background:#1c1c20;border:1px solid #ffffff22;border-radius:10px;padding:10px;color:inherit;font:inherit;box-sizing:border-box}

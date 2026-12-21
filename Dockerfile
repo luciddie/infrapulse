@@ -29,10 +29,14 @@ RUN apt-get update \
         iproute2 \
         ca-certificates \
     && apt-get install -y --no-install-recommends --only-upgrade \
+        libc-bin \
+        libc6 \
         libzstd1 \
         libssl3t64 \
+        login \
         openssl \
         openssl-provider-legacy \
+        passwd \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf /usr/local/lib/python*/site-packages/pip* /usr/local/bin/pip*
 
