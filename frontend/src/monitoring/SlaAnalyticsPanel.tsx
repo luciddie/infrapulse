@@ -146,7 +146,13 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
         return r.json() as Promise<SlaResponse>;
       })
       .then((res) => {
-        if (!c.signal.aborted) setData(res);
+        if (!c.signal.aborted) {
+          if (res && res.summary && Array.isArray(res.devices)) {
+            setData(res);
+          } else {
+            setData(null);
+          }
+        }
       })
       .catch((e) => {
         if (!c.signal.aborted) setError(e instanceof Error ? e.message : 'Failed to load SLA analytics');
