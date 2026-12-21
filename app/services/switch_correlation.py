@@ -114,7 +114,7 @@ def correlate_switch_observations(
 
     snap = db.get(IntegrationSnapshot, "l2_latest")
     if snap is None:
-        db.add(IntegrationSnapshot(source="l2_latest", payload_json=payload, updated_at=now))
+        db.add(IntegrationSnapshot(key="l2_latest", payload_json=payload, updated_at=now))
     else:
         snap.payload_json = payload
         snap.updated_at = now
