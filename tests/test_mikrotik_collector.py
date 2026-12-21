@@ -40,7 +40,7 @@ from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConn
 from app.models.monitoring_policy import MonitoringPolicy
 from app.models.network_agent import AgentJob, IntegrationSnapshot, NetworkAgent
 from app.repositories import network_agents as agent_repo
-from app.services.monitoring_scheduler import AgentMonitoringScheduler
+from app.services.monitoring_scheduler import run_scheduler_tick
 from app.services.credentials import (
     decrypt_credentials,
     encrypt_credentials,
@@ -469,8 +469,8 @@ def test_overlapping_monitoring_policies_deduplicate_pending_jobs():
         db.add_all([p1, p2])
         db.commit()
 
-    sched = AgentMonitoringScheduler()
-    tick_res = sched.try_leader_tick()
+    with SessionLocal() as db:
+        tick_res = run_scheduler_tick(db)
     assert tick_res is not None
     assert tick_res["enqueued_jobs"] == 1
     with SessionLocal() as db:
@@ -539,9 +539,9 @@ def test_live_isolated_agent_monitoring_and_collector_cycle(tmp_path):
         conn_id = conn.id
         agent_id = agent.id
 
-    tick_res = AgentMonitoringScheduler().try_leader_tick()
-    assert tick_res is not None
-    assert tick_res["enqueued_jobs"] == 1
+        tick_res = run_scheduler_tick(db)
+        assert tick_res is not None
+        assert tick_res["enqueued_jobs"] == 1
 
     creds_file = tmp_path / "iso_creds.json"
     creds_file.write_text(json.dumps({"iso-ros": {"username": "ro", "password": "ro"}}), encoding="utf-8")

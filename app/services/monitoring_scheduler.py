@@ -7,7 +7,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import SessionLocal
+from app.database import SessionLocal, engine
 from app.models.asset import DeviceGroupMember
 from app.models.device import Device
 from app.models.health_check import HealthCheck
@@ -261,20 +261,22 @@ class AgentMonitoringScheduler:
         self._thread: Thread | None = None
 
     def try_leader_tick(self) -> dict | None:
-        with SessionLocal() as db:
-            is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
-            if is_pg:
-                acquired = bool(
-                    db.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _ADVISORY_LOCK_KEY}).scalar()
-                )
-                if not acquired:
-                    return None
-            try:
+        is_pg = engine.dialect.name == "postgresql"
+        if not is_pg:
+            with SessionLocal() as db:
                 return run_scheduler_tick(db)
+
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock_conn:
+            acquired = bool(
+                lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _ADVISORY_LOCK_KEY}).scalar()
+            )
+            if not acquired:
+                return None
+            try:
+                with SessionLocal() as db:
+                    return run_scheduler_tick(db)
             finally:
-                if is_pg:
-                    db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_LOCK_KEY})
-                    db.commit()
+                lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_LOCK_KEY})
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
