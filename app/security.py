@@ -82,6 +82,7 @@ def require_api_key(
     if not settings.api_auth_enabled:
         return
     if is_valid_api_key(key):
+        request.state.auth_user = {"username": "api-key", "role": "admin"}
         return
 
     from app.services.auth import resolve_session_from_token, verify_csrf
@@ -95,6 +96,11 @@ def require_api_key(
             if not verify_csrf(session, csrf_header):
                 logger.warning("event=csrf_validation_failed path=%s", request.url.path)
                 raise HTTPException(status_code=403, detail="CSRF token missing or invalid")
+        request.state.auth_user = {
+            "id": _user.id,
+            "username": _user.username,
+            "role": _user.role,
+        }
         return
 
     logger.warning("event=api_auth_denied")

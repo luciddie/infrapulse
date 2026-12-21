@@ -121,3 +121,46 @@ def test_incident_center_workflow_maintenance_and_correlation():
     )
     assert tg.status_code == 200
     assert tg.json()["notification"]["dry_run"] is True
+
+
+def test_incident_actor_attribution_with_session_auth(monkeypatch):
+    from pydantic import SecretStr
+
+    from app.config import settings
+    from app.models.incident import Incident
+
+    with SessionLocal() as db:
+        dev = Device(ip_address="10.99.0.10", hostname="core-test", status="offline")
+        db.add(dev)
+        db.flush()
+
+        inc = Incident(device_id=dev.id, status="open", severity="warning", reason="Device offline")
+        db.add(inc)
+        db.commit()
+        inc_id = inc.id
+
+    monkeypatch.setattr(settings, "api_auth_enabled", True)
+    monkeypatch.setattr(settings, "auth_bootstrap_token", SecretStr("test-bootstrap-setup-token-24chars"))
+    with TestClient(app) as client:
+        status_res = client.get("/api/auth/status")
+        assert status_res.status_code == 200
+        pre_csrf = status_res.json()["csrf_token"]
+        setup_res = client.post(
+            "/api/auth/setup",
+            headers={"X-CSRF-Token": pre_csrf},
+            json={
+                "username": "netops",
+                "display_name": "NetOps",
+                "password": "StrongPassword123!",
+                "setup_token": "test-bootstrap-setup-token-24chars",
+            },
+        )
+        assert setup_res.status_code == 201
+        csrf_token = setup_res.json()["csrf_token"]
+        resp = client.post(
+            f"/api/incidents/{inc_id}/acknowledge",
+            json={"note": "Session ack"},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["incident"]["acknowledged_by"] == "netops"

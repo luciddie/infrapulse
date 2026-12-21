@@ -211,15 +211,34 @@ def compute_monitoring_freshness(db: Session, limit: int = 100) -> dict:
     }
 
     devices = list(db.scalars(select(Device).order_by(Device.id.asc()).limit(limit)))
+    latest_checks_by_device: dict[int, HealthCheck] = {}
+    if devices:
+        device_ids = [dev.id for dev in devices]
+        latest_ts_subq = (
+            select(
+                HealthCheck.device_id.label("device_id"),
+                func.max(HealthCheck.checked_at).label("max_checked_at"),
+            )
+            .where(HealthCheck.device_id.in_(device_ids))
+            .group_by(HealthCheck.device_id)
+            .subquery()
+        )
+        latest_rows = db.scalars(
+            select(HealthCheck)
+            .join(
+                latest_ts_subq,
+                (HealthCheck.device_id == latest_ts_subq.c.device_id)
+                & (HealthCheck.checked_at == latest_ts_subq.c.max_checked_at),
+            )
+            .order_by(HealthCheck.id.desc())
+        )
+        for hc in latest_rows:
+            latest_checks_by_device.setdefault(hc.device_id, hc)
+
     items = []
     for dev in devices:
         pol = device_policy_map.get(dev.id)
-        latest_check = db.scalar(
-            select(HealthCheck)
-            .where(HealthCheck.device_id == dev.id)
-            .order_by(HealthCheck.checked_at.desc())
-            .limit(1)
-        )
+        latest_check = latest_checks_by_device.get(dev.id)
         agent = agents.get(pol.agent_id) if pol else None
         ttl = (pol.interval_seconds * 2) if pol else 300
         age_seconds = (

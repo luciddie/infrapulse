@@ -70,3 +70,9 @@ def test_topology_lab_full_synthetic_scenarios():
 
     ip_hist = client.get(f"/api/devices/{phone_id}/ip-history").json()
     assert ip_hist["total"] >= 1
+
+    chains_resp = client.get("/api/topology/chains")
+    assert chains_resp.status_code == 200
+    chains_data = chains_resp.json()
+    assert chains_data["total"] >= 1
+    assert any(c.get("source") == "lldp" and c.get("switch_port") for c in chains_data["chains"])
