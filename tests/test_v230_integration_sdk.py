@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -67,7 +68,7 @@ def test_dynamic_mock_connector_registration_and_api():
         created = client.post(
             "/api/integration-sdk/connections",
             json={
-                "name": "Lab MockSwitch",
+                "name": f"Lab MockSwitch {uuid4().hex[:8]}",
                 "vendor": "mockswitch",
                 "host": "192.0.2.55",
                 "mock_mode": True,
