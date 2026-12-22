@@ -28,7 +28,6 @@ def _mk_device(db, *, site_id: int, ip: str, hostname: str, category: str, statu
         ip_address=ip,
         hostname=hostname,
         category=category,
-        device_type=category,
         status=status,
     )
     db.add(dev)

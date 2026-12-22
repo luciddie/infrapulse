@@ -31,7 +31,7 @@ def _subnet_of(ip_str: str | None) -> str | None:
 
 
 def _classify_bucket(dev: Device) -> str:
-    cat = (dev.category or dev.device_type or "").lower()
+    cat = (dev.category or "").lower()
     if "switch" in cat:
         return "switches"
     if "ap" in cat or "access_point" in cat or "wifi" in cat:
@@ -298,7 +298,7 @@ def analyze_root_causes(
                     "device_id": d.id,
                     "hostname": d.hostname,
                     "ip_address": d.ip_address,
-                    "category": d.category or d.device_type,
+                    "category": d.category,
                     "status": d.status,
                     "is_root": d.id == root_id,
                 }
@@ -419,7 +419,7 @@ def analyze_root_causes(
                 "device_id": root_dev.id,
                 "hostname": root_dev.hostname,
                 "ip_address": root_dev.ip_address,
-                "category": root_dev.category or root_dev.device_type,
+                "category": root_dev.category,
                 "status": root_dev.status,
             },
             "hypothesis": hypothesis,
