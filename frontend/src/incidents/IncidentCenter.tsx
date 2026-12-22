@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCircle2, CircleAlert, History, Network, RefreshCw, ShieldAlert } from 'lucide-react';
+import { RcaPanel } from '../diagnostics/RcaPanel';
 
 type IncidentRow = {
   id: number;
@@ -331,6 +332,8 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
           <RefreshCw size={15} /> Refresh
         </button>
       </div>
+
+      <RcaPanel apiKey={apiKey} revision={revision} />
 
       <section className="panel workspace-table">
         <div className="panel-head">
