@@ -14,6 +14,7 @@ from app.services.traffic_rates import TrafficRates, calculate_rates
 from app.services.port_events import detect_transition, flap_count, port_events
 from app.models.topology import NetworkInterface, NeighborObservation, CollectionRun
 
+from app.services.advanced_topology import GroupByMode, TopologyLayer, build_layered_topology
 from app.services.topology_graph import project_links
 
 router = APIRouter(prefix="/api", tags=["Network Topology"])
@@ -237,3 +238,55 @@ def interface_port_events(
         "transition_count": flap_count(events, interface_id=interface_id, as_of=now, window_seconds=window_seconds),
         "events": [asdict(event) for event in reversed(events)],
     }
+
+
+@router.get("/topology/layers")
+def topology_layers(
+    request: Request,
+    layer: TopologyLayer = Query(default="physical"),
+    group_by: GroupByMode = Query(default="subnet"),
+    site_id: int | None = Query(default=None, ge=1),
+    search: str = Query(default="", max_length=120),
+    focus_device_id: int | None = Query(default=None, ge=1),
+    expanded_groups: str = Query(default=""),
+    max_nodes: int = Query(default=120, ge=20, le=500),
+    include_stale: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    expanded = {g.strip() for g in expanded_groups.split(",") if g.strip()}
+    return build_layered_topology(
+        db,
+        layer=layer,
+        group_by=group_by,
+        site_id=site_id,
+        allowed_site_ids=allowed,
+        search=search,
+        focus_device_id=focus_device_id,
+        expanded_groups=expanded,
+        max_nodes=max_nodes,
+        include_stale=include_stale,
+    )
+
+
+@router.get("/topology/export")
+def export_topology_json(
+    request: Request,
+    layer: TopologyLayer = Query(default="physical"),
+    group_by: GroupByMode = Query(default="subnet"),
+    site_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    return build_layered_topology(
+        db,
+        layer=layer,
+        group_by=group_by,
+        site_id=site_id,
+        allowed_site_ids=allowed,
+        max_nodes=500,
+    )
