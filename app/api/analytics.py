@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
 
 @router.get("/sla")
 def get_sla_analytics(
-    window: Literal["24h", "7d", "30d", "custom"] = Query(default="24h"),
+    window: Literal["24h", "7d", "30d", "90d", "custom"] = Query(default="24h"),
     start_at: datetime | None = Query(default=None),
     end_at: datetime | None = Query(default=None),
     sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
@@ -43,7 +43,7 @@ def get_sla_analytics(
 @router.get("/sla/devices/{device_id}/timeseries")
 def get_device_sla_timeseries(
     device_id: int,
-    window: Literal["24h", "7d", "30d", "custom"] = Query(default="24h"),
+    window: Literal["24h", "7d", "30d", "90d", "custom"] = Query(default="24h"),
     start_at: datetime | None = Query(default=None),
     end_at: datetime | None = Query(default=None),
     bucket_minutes: int | None = Query(default=None, ge=1, le=1440),

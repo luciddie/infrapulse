@@ -24,3 +24,9 @@ The native Windows Network Agent (`agent/windows_agent.py`) runs directly on a W
 # Remove Windows logon task
 .\scripts\hotel\infrapulse-ctl.ps1 Uninstall-Agent
 ```
+
+## Upgrade & Rollback
+
+1. Keep the agent configuration (`INFRAPULSE_SERVER_URL`, `INFRAPULSE_AGENT_TOKEN`, `INFRAPULSE_ALLOWED_VPN_INTERFACES`, and Task Scheduler parameters) outside `agent/windows_agent.py`.
+2. **Upgrade**: stop the running agent task/process, back up the current `agent/windows_agent.py`, deploy the updated release files, and start the agent again (`AGENT_VERSION` updates automatically on the next heartbeat without changing the token).
+3. **Rollback**: stop the agent, restore the backed-up `agent/windows_agent.py`, and start the task/process with the preserved configuration.

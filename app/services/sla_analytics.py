@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.models.asset import DeviceGroup, DeviceGroupMember
@@ -18,12 +18,14 @@ WINDOW_PRESETS: dict[str, timedelta] = {
     "24h": timedelta(hours=24),
     "7d": timedelta(days=7),
     "30d": timedelta(days=30),
+    "90d": timedelta(days=90),
 }
 
 DEFAULT_BUCKET_MINUTES: dict[str, int] = {
     "24h": 60,
     "7d": 360,
     "30d": 1440,
+    "90d": 1440,
 }
 
 STALE_THRESHOLD_SECONDS = 900  # 15 minutes
@@ -437,54 +439,102 @@ def compute_device_timeseries(
             span_hours = (w_end - w_start).total_seconds() / 3600.0
             bucket_minutes = 60 if span_hours <= 48 else (360 if span_hours <= 240 else 1440)
     bucket_seconds = max(60, bucket_minutes * 60)
-
-    rows = db.execute(
-        select(
-            HealthCheck.checked_at,
-            HealthCheck.status,
-            HealthCheck.latency_ms,
-        )
-        .where(
-            HealthCheck.device_id == device_id,
-            HealthCheck.checked_at >= w_start,
-            HealthCheck.checked_at <= w_end,
-        )
-        .order_by(HealthCheck.checked_at.asc())
-    ).all()
-
-    buckets: dict[int, dict] = {}
     start_epoch = int(w_start.timestamp())
-    for checked_at, status, latency_ms in rows:
-        ts = int(_ensure_utc(checked_at).timestamp())
-        idx = max(0, (ts - start_epoch) // bucket_seconds)
-        b = buckets.setdefault(
-            idx,
-            {"total": 0, "online": 0, "latencies": []},
-        )
-        b["total"] += 1
-        if status == "online":
-            b["online"] += 1
-        if latency_ms is not None:
-            b["latencies"].append(float(latency_ms))
-
     points = []
-    for idx in sorted(buckets.keys()):
-        b = buckets[idx]
-        b_start = w_start + timedelta(seconds=idx * bucket_seconds)
-        lats = b["latencies"]
-        total = b["total"]
-        online = b["online"]
-        points.append(
+    total_samples = 0
+
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    if is_pg:
+        agg_rows = db.execute(
+            text(
+                """
+                SELECT
+                    GREATEST(0, floor((extract(epoch FROM checked_at) - :start_epoch) / :bucket_seconds))::bigint AS b_idx,
+                    count(id) AS total_samples,
+                    sum(CASE WHEN status = 'online' THEN 1 ELSE 0 END) AS online_count,
+                    avg(latency_ms) AS avg_lat,
+                    min(latency_ms) AS min_lat,
+                    max(latency_ms) AS max_lat
+                FROM health_checks
+                WHERE device_id = :device_id
+                  AND checked_at >= :w_start
+                  AND checked_at <= :w_end
+                GROUP BY b_idx
+                ORDER BY b_idx ASC
+                """
+            ),
             {
-                "bucket_start": b_start.isoformat(),
-                "sample_count": total,
-                "online_count": online,
-                "packet_loss_pct": round(((total - online) / total) * 100.0, 2) if total else None,
-                "avg_latency_ms": round(sum(lats) / len(lats), 2) if lats else None,
-                "min_latency_ms": round(min(lats), 2) if lats else None,
-                "max_latency_ms": round(max(lats), 2) if lats else None,
-            }
-        )
+                "device_id": device_id,
+                "w_start": w_start,
+                "w_end": w_end,
+                "start_epoch": start_epoch,
+                "bucket_seconds": bucket_seconds,
+            },
+        ).mappings()
+        for r in agg_rows:
+            idx = int(r["b_idx"])
+            total = int(r["total_samples"] or 0)
+            online = int(r["online_count"] or 0)
+            total_samples += total
+            b_start = w_start + timedelta(seconds=idx * bucket_seconds)
+            points.append(
+                {
+                    "bucket_start": b_start.isoformat(),
+                    "sample_count": total,
+                    "online_count": online,
+                    "packet_loss_pct": round(((total - online) / total) * 100.0, 2) if total else None,
+                    "avg_latency_ms": round(float(r["avg_lat"]), 2) if r["avg_lat"] is not None else None,
+                    "min_latency_ms": round(float(r["min_lat"]), 2) if r["min_lat"] is not None else None,
+                    "max_latency_ms": round(float(r["max_lat"]), 2) if r["max_lat"] is not None else None,
+                }
+            )
+    else:
+        rows = db.execute(
+            select(
+                HealthCheck.checked_at,
+                HealthCheck.status,
+                HealthCheck.latency_ms,
+            )
+            .where(
+                HealthCheck.device_id == device_id,
+                HealthCheck.checked_at >= w_start,
+                HealthCheck.checked_at <= w_end,
+            )
+            .order_by(HealthCheck.checked_at.asc())
+        ).all()
+        total_samples = len(rows)
+
+        buckets: dict[int, dict] = {}
+        for checked_at, status, latency_ms in rows:
+            ts = int(_ensure_utc(checked_at).timestamp())
+            idx = max(0, (ts - start_epoch) // bucket_seconds)
+            b = buckets.setdefault(
+                idx,
+                {"total": 0, "online": 0, "latencies": []},
+            )
+            b["total"] += 1
+            if status == "online":
+                b["online"] += 1
+            if latency_ms is not None:
+                b["latencies"].append(float(latency_ms))
+
+        for idx in sorted(buckets.keys()):
+            b = buckets[idx]
+            b_start = w_start + timedelta(seconds=idx * bucket_seconds)
+            lats = b["latencies"]
+            total = b["total"]
+            online = b["online"]
+            points.append(
+                {
+                    "bucket_start": b_start.isoformat(),
+                    "sample_count": total,
+                    "online_count": online,
+                    "packet_loss_pct": round(((total - online) / total) * 100.0, 2) if total else None,
+                    "avg_latency_ms": round(sum(lats) / len(lats), 2) if lats else None,
+                    "min_latency_ms": round(min(lats), 2) if lats else None,
+                    "max_latency_ms": round(max(lats), 2) if lats else None,
+                }
+            )
 
     return {
         "device_id": device.id,
@@ -494,6 +544,6 @@ def compute_device_timeseries(
         "start_at": w_start.isoformat(),
         "end_at": w_end.isoformat(),
         "bucket_minutes": bucket_minutes,
-        "total_samples": len(rows),
+        "total_samples": total_samples,
         "points": points,
     }
