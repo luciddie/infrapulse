@@ -16,6 +16,9 @@ from app.integrations.registry import (
     negotiate_agent_capabilities,
 )
 from app.integrations.sdk import GenericReadOnlyConnector, get_connector
+from app.main import app
+
+client = TestClient(app)
 
 
 def test_builtin_connector_manifests_and_schemas():
@@ -32,7 +35,7 @@ def test_builtin_connector_manifests_and_schemas():
         assert conn.vendor == vendor
 
 
-def test_dynamic_mock_connector_registration_and_api(client: TestClient):
+def test_dynamic_mock_connector_registration_and_api():
     class MockSwitchConnector(GenericReadOnlyConnector):
         vendor = "mockswitch"
 
@@ -138,7 +141,7 @@ def test_circuit_breaker_and_rate_limiter():
     assert rl.check_and_record(7, now=t0 + timedelta(seconds=65)) == (True, 1)
 
 
-def test_unsupported_vendor_rejected(client: TestClient):
+def test_unsupported_vendor_rejected():
     res = client.post(
         "/api/integration-sdk/connections",
         json={"name": "Bad Vendor", "vendor": "nonexistent_vendor", "host": "192.0.2.99", "mock_mode": True},
