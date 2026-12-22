@@ -19,10 +19,6 @@ from app.database import Base
 class IntegrationConnection(Base):
     __tablename__ = "integration_connections"
     __table_args__ = (
-        CheckConstraint(
-            "vendor IN ('mikrotik', 'origo', 'cudy', 'snmp', 'lldp', 'fdb', 'generic')",
-            name="ck_integration_connection_vendor",
-        ),
         Index("ix_integration_connections_vendor_enabled", "vendor", "enabled"),
     )
 
