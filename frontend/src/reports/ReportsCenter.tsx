@@ -20,7 +20,7 @@ type ReportSchedule = {
   report_type: ReportType;
   export_format: 'csv' | 'pdf';
   cadence: 'daily' | 'weekly' | 'monthly';
-  window: '24h' | '7d' | '30d';
+  window: '24h' | '7d' | '30d' | '90d';
   sla_target_pct: number;
   enabled: boolean;
   last_run_at: string | null;
@@ -30,7 +30,7 @@ type ReportSchedule = {
 
 export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: number }) {
   const [reportType, setReportType] = useState<ReportType>('inventory');
-  const [windowPreset, setWindowPreset] = useState<'24h' | '7d' | '30d' | 'custom'>('7d');
+  const [windowPreset, setWindowPreset] = useState<'24h' | '7d' | '30d' | '90d' | 'custom'>('7d');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [slaTarget, setSlaTarget] = useState(99.9);
@@ -248,11 +248,12 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
             <select
               aria-label="Report window"
               value={windowPreset}
-              onChange={(e) => setWindowPreset(e.target.value as '24h' | '7d' | '30d' | 'custom')}
+              onChange={(e) => setWindowPreset(e.target.value as '24h' | '7d' | '30d' | '90d' | 'custom')}
             >
               <option value="24h">Last 24 hours</option>
               <option value="7d">Last 7 days</option>
               <option value="30d">Last 30 days</option>
+              <option value="90d">Last 90 days</option>
               <option value="custom">Custom range</option>
             </select>
           </label>

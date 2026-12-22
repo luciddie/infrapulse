@@ -105,6 +105,8 @@ export function ConnectionMap({
   const [pan, setPan] = useState({ x: 20, y: 20 });
   const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [groupSubnets, setGroupSubnets] = useState(false);
+  const [expandedSubnets, setExpandedSubnets] = useState<Record<string, boolean>>({});
   const [chains, setChains] = useState<Array<Record<string, unknown>>>([]);
   const [l2Snap, setL2Snap] = useState<Record<string, unknown> | null>(null);
   const [mkSnap, setMkSnap] = useState<Record<string, unknown> | null>(null);
@@ -147,7 +149,7 @@ export function ConnectionMap({
     return [...set].sort();
   }, [devices]);
 
-  const { nodes, edges, width, height, usingConfirmed, totalMatched, totalMatchingPool } = useMemo(() => {
+  const { nodes, edges, width, height, usingConfirmed, totalMatched, totalMatchingPool, totalEdgesPool } = useMemo(() => {
     const devByIp = new Map(devices.map((d) => [d.ip_address, d]));
     const devByMac = new Map(
       devices.filter((d) => d.mac_address).map((d) => [d.mac_address!.toLowerCase(), d]),
@@ -278,7 +280,8 @@ export function ConnectionMap({
 
       const routers = matching.filter((d) => isInfraDevice(d) && !isSwitchDevice(d)).slice(0, 8);
       const switches = matching.filter((d) => isSwitchDevice(d)).slice(0, 14);
-      const endpoints = matching.filter((d) => !isInfraDevice(d)).slice(0, maxEndpoints);
+      const allEndpoints = matching.filter((d) => !isInfraDevice(d));
+      const endpoints = groupSubnets ? allEndpoints : allEndpoints.slice(0, maxEndpoints);
 
       const coreKey = routers[0]?.ip_address ?? 'gateway-core';
       if (routers.length === 0 && (switches.length > 0 || endpoints.length > 0)) {
@@ -297,12 +300,46 @@ export function ConnectionMap({
         ensureNode(sw.ip_address, 1);
         rawEdges.push({ from: coreKey, to: sw.ip_address, label: subnet24(sw.ip_address), confirmed: false });
       }
-      for (const ep of endpoints) {
-        ensureNode(ep.ip_address, 2);
-        const epSub = subnet24(ep.ip_address);
-        const parentSw = switches.find((s) => subnet24(s.ip_address) === epSub) ?? switches[0];
-        const parentKey = parentSw?.ip_address ?? routers.find((r) => subnet24(r.ip_address) === epSub)?.ip_address ?? coreKey;
-        rawEdges.push({ from: parentKey, to: ep.ip_address, label: ep.category || epSub, confirmed: false });
+      if (groupSubnets) {
+        const bySub = new Map<string, typeof devices>();
+        for (const ep of endpoints) {
+          const s = subnet24(ep.ip_address);
+          const list = bySub.get(s) ?? [];
+          list.push(ep);
+          bySub.set(s, list);
+        }
+        for (const [sub, list] of [...bySub.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+          const parentSw = switches.find((s) => subnet24(s.ip_address) === sub) ?? switches[0];
+          const parentKey = parentSw?.ip_address ?? routers.find((r) => subnet24(r.ip_address) === sub)?.ip_address ?? coreKey;
+          if (expandedSubnets[sub]) {
+            for (const ep of list.slice(0, maxEndpoints)) {
+              ensureNode(ep.ip_address, 2);
+              rawEdges.push({ from: parentKey, to: ep.ip_address, label: ep.category || sub, confirmed: false });
+            }
+          } else {
+            const groupKey = `subnet:${sub}`;
+            const onlineCnt = list.filter((d) => d.status === 'online').length;
+            const offlineCnt = list.filter((d) => d.status === 'offline').length;
+            rawNodesMap.set(groupKey, {
+              key: groupKey,
+              idLabel: '[SEG]',
+              title: sub,
+              subtitle: `${list.length} devices (${onlineCnt} online)`,
+              meta: offlineCnt > 0 ? `${offlineCnt} offline · click to expand` : 'Click to expand segment',
+              role: offlineCnt > 0 ? 'offline' : 'endpoint',
+              tier: 2,
+            });
+            rawEdges.push({ from: parentKey, to: groupKey, label: `${list.length} nodes`, confirmed: false });
+          }
+        }
+      } else {
+        for (const ep of endpoints) {
+          ensureNode(ep.ip_address, 2);
+          const epSub = subnet24(ep.ip_address);
+          const parentSw = switches.find((s) => subnet24(s.ip_address) === epSub) ?? switches[0];
+          const parentKey = parentSw?.ip_address ?? routers.find((r) => subnet24(r.ip_address) === epSub)?.ip_address ?? coreKey;
+          rawEdges.push({ from: parentKey, to: ep.ip_address, label: ep.category || epSub, confirmed: false });
+        }
       }
     }
 
@@ -347,10 +384,29 @@ export function ConnectionMap({
       usingConfirmed: useConfirmed,
       totalMatched: rawNodesMap.size,
       totalMatchingPool: poolCount,
+      totalEdgesPool: useConfirmed ? poolCount : positionedEdges.length,
     };
-  }, [devices, chains, l2Snap, mkSnap, mode, search, subnetFilter, roleFilter, compact, nodeOffsets]);
+  }, [devices, chains, l2Snap, mkSnap, mode, search, subnetFilter, roleFilter, compact, nodeOffsets, groupSubnets, expandedSubnets]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.key, n])), [nodes]);
+
+  function focusNode(key: string) {
+    const target = nodeMap.get(key);
+    if (!target) return;
+    if (key.startsWith('subnet:')) {
+      const sub = key.slice('subnet:'.length);
+      setExpandedSubnets((prev) => ({ ...prev, [sub]: true }));
+      return;
+    }
+    setSelectedKey(key);
+    const nextZoom = Math.max(zoom, 1.05);
+    setZoom(nextZoom);
+    setPan({
+      x: width / 2 - (target.x + CARD_W / 2) * nextZoom,
+      y: height / 2 - (target.y + CARD_H / 2) * nextZoom,
+    });
+    if (target.device && onSelectDevice) onSelectDevice(target.device);
+  }
 
   function onWheel(e: WheelEvent<SVGSVGElement>) {
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
@@ -455,8 +511,44 @@ export function ConnectionMap({
           <option value="confirmed">Confirmed L2 / Collector Links</option>
           <option value="logical">Logical Subnet &amp; Role Map</option>
         </select>
+        <button
+          type="button"
+          aria-pressed={groupSubnets}
+          onClick={() => setGroupSubnets((g) => !g)}
+        >
+          {groupSubnets ? 'Ungroup subnets' : 'Group subnets'}
+        </button>
+        {groupSubnets && (
+          <button
+            type="button"
+            onClick={() => {
+              const anyExpanded = Object.values(expandedSubnets).some(Boolean);
+              if (anyExpanded) {
+                setExpandedSubnets({});
+              } else {
+                const next: Record<string, boolean> = {};
+                for (const s of availableSubnets) next[s] = true;
+                setExpandedSubnets(next);
+              }
+            }}
+          >
+            {Object.values(expandedSubnets).some(Boolean) ? 'Collapse groups' : 'Expand groups'}
+          </button>
+        )}
         </div>
         <div className="conn-map-actions" role="group" aria-label="Map viewport controls">
+        <button
+          type="button"
+          onClick={() => {
+            if (selectedKey && nodeMap.has(selectedKey)) {
+              focusNode(selectedKey);
+            } else if (nodes.length > 0) {
+              focusNode(nodes[0].key);
+            }
+          }}
+        >
+          Focus
+        </button>
         <button type="button" className="map-zoom-button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.35, z / 1.2))}>−</button>
         <output aria-label="Map zoom">{Math.round(zoom * 100)}%</output>
         <button type="button" className="map-zoom-button" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2.5, z * 1.2))}>+</button>
@@ -506,8 +598,8 @@ export function ConnectionMap({
 
       <div className="conn-map-summary"><span className={`map-evidence-badge ${usingConfirmed ? 'confirmed' : 'logical'}`}>{usingConfirmed ? 'Confirmed links' : 'Logical view'}</span><p className="muted conn-map-subtitle">
         {usingConfirmed
-          ? `Confirmed L2 / collector links (${edges.length} of ${totalMatchingPool} links shown, ${totalMatched} nodes)`
-          : `Logical subnet & role map (showing ${totalMatched} of ${totalMatchingPool} matching devices — filter by subnet or search; run L2/MikroTik collectors for physical port links)`}
+          ? `Confirmed L2 / collector links (${edges.length} of ${totalEdgesPool} links shown${totalEdgesPool > edges.length ? ` · ${totalEdgesPool - edges.length} links hidden` : ''}, ${totalMatched} nodes)`
+          : `Logical subnet & role map (showing ${totalMatched} of ${totalMatchingPool} matching devices${totalMatchingPool > totalMatched ? ` · ${totalMatchingPool - totalMatched} hidden` : ''} — filter by subnet, group segments, or run L2/MikroTik collectors)`}
       </p></div>
 
       {nodes.length === 0 ? (
@@ -621,6 +713,11 @@ export function ConnectionMap({
                   onPointerDown={(e) => onNodePointerDown(e, node.key)}
                   onClick={() => {
                     if (nodeDragRef.current?.moved) return;
+                    if (node.key.startsWith('subnet:')) {
+                      const sub = node.key.slice('subnet:'.length);
+                      setExpandedSubnets((prev) => ({ ...prev, [sub]: true }));
+                      return;
+                    }
                     setSelectedKey(node.key);
                     if (node.device && onSelectDevice) onSelectDevice(node.device);
                   }}
@@ -684,14 +781,24 @@ export function ConnectionMap({
                 </div>
                 {relEdges.length > 0 && (
                   <div style={{ display: 'grid', gap: 6, marginTop: 10 }}>
-                    {relEdges.slice(0, 8).map((e) => (
-                      <small key={e.id}>
-                        {e.from} → {e.to} · {e.label}
-                        {e.vlan ? ` · VLAN ${e.vlan}` : ''} ·{' '}
-                        {e.confirmed ? (e.stale ? 'Confirmed (stale)' : 'Confirmed') : 'Inferred'}
-                        {e.source ? ` · ${e.source}` : ''}
-                      </small>
-                    ))}
+                    {relEdges.slice(0, 8).map((e) => {
+                      const peerKey = e.from === selectedKey ? e.to : e.from;
+                      return (
+                        <div key={e.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <small>
+                            {e.from} → {e.to} · {e.label}
+                            {e.vlan ? ` · VLAN ${e.vlan}` : ''} ·{' '}
+                            {e.confirmed ? (e.stale ? 'Confirmed (stale)' : 'Confirmed') : 'Inferred'}
+                            {e.source ? ` · ${e.source}` : ''}
+                          </small>
+                          {nodeMap.has(peerKey) && (
+                            <button type="button" className="btn-compact" onClick={() => focusNode(peerKey)}>
+                              Focus {peerKey}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </>

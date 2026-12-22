@@ -28,7 +28,7 @@ class ReportScheduleCreate(BaseModel):
     report_type: ReportType
     export_format: Literal["csv", "pdf"] = "csv"
     cadence: Literal["daily", "weekly", "monthly"] = "weekly"
-    window: Literal["24h", "7d", "30d"] = "7d"
+    window: Literal["24h", "7d", "30d", "90d"] = "7d"
     sla_target_pct: float = Field(default=99.9, ge=50.0, le=100.0)
     group_id: int | None = Field(default=None, ge=1)
     recipient_channel: Literal["archive", "telegram"] = "archive"
@@ -63,7 +63,7 @@ def _serialize_schedule(row: ReportSchedule) -> dict:
 @router.get("/preview")
 def preview_report(
     report_type: ReportType = Query(default="inventory"),
-    window: Literal["24h", "7d", "30d", "custom"] = Query(default="7d"),
+    window: Literal["24h", "7d", "30d", "90d", "custom"] = Query(default="7d"),
     start_at: datetime | None = Query(default=None),
     end_at: datetime | None = Query(default=None),
     sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
@@ -94,7 +94,7 @@ def preview_report(
 def export_report(
     report_type: ReportType = Query(default="inventory"),
     format: Literal["csv", "pdf"] = Query(default="csv"),
-    window: Literal["24h", "7d", "30d", "custom"] = Query(default="7d"),
+    window: Literal["24h", "7d", "30d", "90d", "custom"] = Query(default="7d"),
     start_at: datetime | None = Query(default=None),
     end_at: datetime | None = Query(default=None),
     sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
