@@ -102,7 +102,7 @@ def test_v230_full_cross_subsystem_integration_and_site_isolation(clean_database
         db.add(user)
         db.flush()
         db.add(UserSiteScope(user_id=user.id, site_id=s1.id))
-        raw_token, _sess = create_session(
+        _sess, raw_token = create_session(
             db,
             user=user,
             remember_me=False,
@@ -112,10 +112,11 @@ def test_v230_full_cross_subsystem_integration_and_site_isolation(clean_database
         db.commit()
         s1_id, s2_id = s1.id, s2.id
 
-    cookies = {"infrapulse_session": raw_token}
-    assert client.get(f"/api/rca/analysis?site_id={s1_id}", cookies=cookies).status_code == 200
-    assert client.get(f"/api/rca/analysis?site_id={s2_id}", cookies=cookies).status_code == 403
-    assert client.get(f"/api/topology/layers?site_id={s2_id}", cookies=cookies).status_code == 403
+    c = TestClient(app)
+    c.cookies.set("infrapulse_session", raw_token)
+    assert c.get(f"/api/rca/analysis?site_id={s1_id}").status_code == 200
+    assert c.get(f"/api/rca/analysis?site_id={s2_id}").status_code == 403
+    assert c.get(f"/api/topology/layers?site_id={s2_id}").status_code == 403
 
 
 def test_v230_multi_site_10k_devices_scale_and_concurrent_incidents(clean_database):
