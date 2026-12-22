@@ -5,6 +5,10 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime, timedelta, timezone
 import ipaddress
+import os
+import threading
+import time
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -41,8 +45,23 @@ def _classify_bucket(dev: Device) -> str:
     return "other"
 
 
-def _dev_label(dev: Device) -> str:
+def _dev_label(dev: Any) -> str:
     return dev.hostname or dev.ip_address
+
+
+_RCA_CACHE_LOCK = threading.Lock()
+_RCA_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_RCA_INFLIGHT: dict[tuple[Any, ...], threading.Lock] = {}
+_RCA_CACHE_TTL_SEC = 10.0
+
+
+def _site_filter(model_site_col, site_id: int | None, allowed_site_ids: set[int] | None):
+    clauses = []
+    if site_id is not None:
+        clauses.append(model_site_col == site_id)
+    elif allowed_site_ids is not None:
+        clauses.append(model_site_col.in_(allowed_site_ids))
+    return clauses
 
 
 def analyze_root_causes(
@@ -56,18 +75,95 @@ def analyze_root_causes(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Run deterministic, site-isolated multi-hop Root Cause Analysis on recorded evidence."""
+    use_cache = (now is None) and (not emit_events) and (not os.environ.get("PYTEST_CURRENT_TEST"))
+    cache_key = (
+        site_id,
+        tuple(sorted(allowed_site_ids)) if allowed_site_ids is not None else None,
+        hours,
+        include_stale,
+    )
+    if use_cache:
+        now_mono = time.monotonic()
+        with _RCA_CACHE_LOCK:
+            hit = _RCA_CACHE.get(cache_key)
+            if hit is not None and (now_mono - hit[0]) < _RCA_CACHE_TTL_SEC:
+                return hit[1]
+            inflight_lock = _RCA_INFLIGHT.setdefault(cache_key, threading.Lock())
+        inflight_lock.acquire()
+        try:
+            now_mono = time.monotonic()
+            with _RCA_CACHE_LOCK:
+                hit = _RCA_CACHE.get(cache_key)
+                if hit is not None and (now_mono - hit[0]) < _RCA_CACHE_TTL_SEC:
+                    return hit[1]
+            return _analyze_root_causes_impl(
+                db,
+                site_id=site_id,
+                allowed_site_ids=allowed_site_ids,
+                hours=hours,
+                include_stale=include_stale,
+                emit_events=emit_events,
+                now=now,
+                use_cache=True,
+                cache_key=cache_key,
+            )
+        finally:
+            inflight_lock.release()
+    return _analyze_root_causes_impl(
+        db,
+        site_id=site_id,
+        allowed_site_ids=allowed_site_ids,
+        hours=hours,
+        include_stale=include_stale,
+        emit_events=emit_events,
+        now=now,
+        use_cache=False,
+        cache_key=cache_key,
+    )
+
+
+def _analyze_root_causes_impl(
+    db: Session,
+    *,
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
+    hours: int = 24,
+    include_stale: bool = False,
+    emit_events: bool = False,
+    now: datetime | None = None,
+    use_cache: bool = False,
+    cache_key: tuple[Any, ...] = (),
+) -> dict[str, Any]:
     ref_now = now or datetime.now(timezone.utc)
     since = ref_now - timedelta(hours=max(1, min(hours, 168)))
+    dev_clauses = _site_filter(Device.site_id, site_id, allowed_site_ids)
 
-    dev_stmt = select(Device)
-    if site_id is not None:
-        dev_stmt = dev_stmt.where(Device.site_id == site_id)
-    elif allowed_site_ids is not None:
-        dev_stmt = dev_stmt.where(Device.site_id.in_(allowed_site_ids))
-    devices = list(db.scalars(dev_stmt))
-    dev_by_id: dict[int, Device] = {d.id: d for d in devices}
+    dev_stmt = select(
+        Device.id,
+        Device.device_uid,
+        Device.site_id,
+        Device.ip_address,
+        Device.hostname,
+        Device.category,
+        Device.status,
+    )
+    if dev_clauses:
+        dev_stmt = dev_stmt.where(*dev_clauses)
+    devices = [
+        SimpleNamespace(
+            id=r[0],
+            device_uid=r[1],
+            site_id=r[2],
+            ip_address=r[3],
+            hostname=r[4],
+            category=r[5],
+            status=r[6],
+        )
+        for r in db.execute(dev_stmt).all()
+    ]
+    dev_by_id: dict[int, Any] = {d.id: d for d in devices}
     dev_by_uid = {d.device_uid: d for d in devices if d.device_uid is not None}
-    dev_by_site_ip: dict[tuple[int | None, str], Device] = {(d.site_id, d.ip_address): d for d in devices}
+    dev_by_site_ip: dict[tuple[int | None, str], Any] = {(d.site_id, d.ip_address): d for d in devices}
 
     if not dev_by_id:
         return {
@@ -85,17 +181,11 @@ def analyze_root_causes(
             "limitations": ["No devices found in selected scope."],
         }
 
-    dev_ids = set(dev_by_id.keys())
-
-    # Open device incidents
-    open_incidents = list(
-        db.scalars(
-            select(Incident).where(
-                Incident.status == "open",
-                Incident.device_id.in_(dev_ids),
-            )
-        )
-    )
+    # Open device incidents (JOIN Device to avoid giant IN lists)
+    inc_stmt = select(Incident).join(Device, Incident.device_id == Device.id).where(Incident.status == "open")
+    if dev_clauses:
+        inc_stmt = inc_stmt.where(*dev_clauses)
+    open_incidents = list(db.scalars(inc_stmt))
     open_inc_by_dev: dict[int, Incident] = {}
     for inc in open_incidents:
         existing = open_inc_by_dev.get(inc.device_id)
@@ -103,7 +193,10 @@ def analyze_root_causes(
             open_inc_by_dev[inc.device_id] = inc
 
     # Services & open service incidents
-    services = list(db.scalars(select(Service).where(Service.device_id.in_(dev_ids))))
+    svc_stmt = select(Service).join(Device, Service.device_id == Device.id)
+    if dev_clauses:
+        svc_stmt = svc_stmt.where(*dev_clauses)
+    services = list(db.scalars(svc_stmt))
     services_by_dev: dict[int, list[Service]] = {}
     for svc in services:
         services_by_dev.setdefault(svc.device_id, []).append(svc)
@@ -113,16 +206,23 @@ def analyze_root_causes(
     open_svc_by_svc_id = {si.service_id: si for si in open_svc_incidents}
 
     # Build directed upstream -> downstream dependency graph STRICTLY within same site_id
-    interfaces = {
-        i.id: i
-        for i in db.scalars(select(NetworkInterface).where(NetworkInterface.device_id.in_(dev_ids)))
-    }
-    iface_ids = set(interfaces.keys())
-    neighbors = (
-        list(db.scalars(select(NeighborObservation).where(NeighborObservation.local_interface_id.in_(iface_ids))))
-        if iface_ids
-        else []
+    iface_stmt = select(NetworkInterface.id, NetworkInterface.device_id, NetworkInterface.name).join(
+        Device, NetworkInterface.device_id == Device.id
     )
+    if dev_clauses:
+        iface_stmt = iface_stmt.where(*dev_clauses)
+    interfaces = {
+        r[0]: SimpleNamespace(id=r[0], device_id=r[1], name=r[2])
+        for r in db.execute(iface_stmt).all()
+    }
+    nb_stmt = (
+        select(NeighborObservation)
+        .join(NetworkInterface, NeighborObservation.local_interface_id == NetworkInterface.id)
+        .join(Device, NetworkInterface.device_id == Device.id)
+    )
+    if dev_clauses:
+        nb_stmt = nb_stmt.where(*dev_clauses)
+    neighbors = list(db.scalars(nb_stmt)) if interfaces else []
 
     upstream_map: dict[int, set[int]] = {}
     downstream_map: dict[int, set[int]] = {}
@@ -155,14 +255,14 @@ def analyze_root_causes(
         upstream_map.setdefault(remote_dev.id, set()).add(local_dev.id)
 
     # Include HotelRoomAssignment dependencies strictly within the same site_id
-    assignments = list(
-        db.scalars(
-            select(HotelRoomAssignment).where(
-                HotelRoomAssignment.device_id.in_(dev_ids),
-                HotelRoomAssignment.switch_ip.is_not(None),
-            )
-        )
+    assign_stmt = (
+        select(HotelRoomAssignment)
+        .join(Device, HotelRoomAssignment.device_id == Device.id)
+        .where(HotelRoomAssignment.switch_ip.is_not(None))
     )
+    if dev_clauses:
+        assign_stmt = assign_stmt.where(*dev_clauses)
+    assignments = list(db.scalars(assign_stmt))
     for assign in assignments:
         ep = dev_by_id.get(assign.device_id)
         if ep is None or not assign.switch_ip:
@@ -174,17 +274,12 @@ def analyze_root_causes(
         upstream_map.setdefault(ep.id, set()).add(sw.id)
 
     # Recent changes & port incidents for cross-signal correlation
-    changes = list(
-        db.scalars(
-            select(InfrastructureChange)
-            .where(
-                InfrastructureChange.created_at >= since,
-                InfrastructureChange.device_id.in_(dev_ids),
-            )
-            .order_by(InfrastructureChange.created_at.desc())
-            .limit(500)
-        )
-    )
+    ch_stmt = select(InfrastructureChange).where(InfrastructureChange.created_at >= since)
+    if site_id is not None:
+        ch_stmt = ch_stmt.where(InfrastructureChange.site_id == site_id)
+    elif allowed_site_ids is not None:
+        ch_stmt = ch_stmt.where(InfrastructureChange.site_id.in_(allowed_site_ids))
+    changes = list(db.scalars(ch_stmt.order_by(InfrastructureChange.created_at.desc()).limit(500)))
     changes_by_dev: dict[int, list[InfrastructureChange]] = {}
     for ch in changes:
         if ch.device_id is not None:
@@ -470,7 +565,7 @@ def analyze_root_causes(
     if cross_site_links_blocked:
         global_limitations.append(f"Blocked {cross_site_links_blocked} cross-site neighbor reference(s) to preserve site isolation.")
 
-    return {
+    result = {
         "generated_at": ref_now.isoformat(),
         "site_id": site_id,
         "window_hours": hours,
@@ -484,3 +579,10 @@ def analyze_root_causes(
         "groups": groups,
         "limitations": global_limitations,
     }
+    if use_cache:
+        with _RCA_CACHE_LOCK:
+            if len(_RCA_CACHE) >= 128:
+                oldest_key = min(_RCA_CACHE, key=lambda k: _RCA_CACHE[k][0])
+                _RCA_CACHE.pop(oldest_key, None)
+            _RCA_CACHE[cache_key] = (time.monotonic(), result)
+    return result

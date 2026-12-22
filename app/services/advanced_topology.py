@@ -5,6 +5,10 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 import ipaddress
+import os
+import threading
+import time
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -37,6 +41,12 @@ def _is_infra(dev: Device) -> bool:
     return any(tok in cat for tok in ("switch", "router", "gateway", "server", "firewall")) or dev.ip_address.endswith(".1")
 
 
+_TOPOLOGY_CACHE_LOCK = threading.Lock()
+_TOPOLOGY_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_TOPOLOGY_INFLIGHT: dict[tuple[Any, ...], threading.Lock] = {}
+_TOPOLOGY_CACHE_TTL_SEC = 10.0
+
+
 def build_layered_topology(
     db: Session,
     *,
@@ -52,11 +62,89 @@ def build_layered_topology(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build site-isolated, layered, grouped topology graph optimized up to 10k+ devices."""
-    ref_now = now or datetime.now(timezone.utc)
     expanded = expanded_groups or set()
+    use_cache = (now is None) and (not os.environ.get("PYTEST_CURRENT_TEST"))
+    cache_key = (
+        layer,
+        group_by,
+        site_id,
+        tuple(sorted(allowed_site_ids)) if allowed_site_ids is not None else None,
+        search.strip().lower(),
+        focus_device_id,
+        tuple(sorted(expanded)),
+        max_nodes,
+        include_stale,
+    )
+    if use_cache:
+        now_mono = time.monotonic()
+        with _TOPOLOGY_CACHE_LOCK:
+            hit = _TOPOLOGY_CACHE.get(cache_key)
+            if hit is not None and (now_mono - hit[0]) < _TOPOLOGY_CACHE_TTL_SEC:
+                return hit[1]
+            inflight_lock = _TOPOLOGY_INFLIGHT.setdefault(cache_key, threading.Lock())
+        inflight_lock.acquire()
+        try:
+            now_mono = time.monotonic()
+            with _TOPOLOGY_CACHE_LOCK:
+                hit = _TOPOLOGY_CACHE.get(cache_key)
+                if hit is not None and (now_mono - hit[0]) < _TOPOLOGY_CACHE_TTL_SEC:
+                    return hit[1]
+            return _build_layered_topology_impl(
+                db,
+                layer=layer,
+                group_by=group_by,
+                site_id=site_id,
+                allowed_site_ids=allowed_site_ids,
+                search=search,
+                focus_device_id=focus_device_id,
+                expanded_groups=expanded,
+                max_nodes=max_nodes,
+                include_stale=include_stale,
+                now=now,
+                use_cache=True,
+                cache_key=cache_key,
+            )
+        finally:
+            inflight_lock.release()
+    return _build_layered_topology_impl(
+        db,
+        layer=layer,
+        group_by=group_by,
+        site_id=site_id,
+        allowed_site_ids=allowed_site_ids,
+        search=search,
+        focus_device_id=focus_device_id,
+        expanded_groups=expanded,
+        max_nodes=max_nodes,
+        include_stale=include_stale,
+        now=now,
+        use_cache=False,
+        cache_key=cache_key,
+    )
+
+
+def _build_layered_topology_impl(
+    db: Session,
+    *,
+    layer: TopologyLayer = "physical",
+    group_by: GroupByMode = "subnet",
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
+    search: str = "",
+    focus_device_id: int | None = None,
+    expanded_groups: set[str] | None = None,
+    max_nodes: int = 120,
+    include_stale: bool = False,
+    now: datetime | None = None,
+    use_cache: bool = False,
+    cache_key: tuple[Any, ...] = (),
+) -> dict[str, Any]:
+    expanded = expanded_groups or set()
+
+    ref_now = now or datetime.now(timezone.utc)
     bounded_max = max(20, min(max_nodes, 500))
 
-    # 1. Load sites & scoped devices
+    # 1. Load sites & scoped devices (lightweight projection)
     site_stmt = select(Site)
     if site_id is not None:
         site_stmt = site_stmt.where(Site.id == site_id)
@@ -64,14 +152,39 @@ def build_layered_topology(
         site_stmt = site_stmt.where(Site.id.in_(allowed_site_ids))
     sites = {s.id: s for s in db.scalars(site_stmt)}
 
-    dev_stmt = select(Device)
+    dev_clauses = []
     if site_id is not None:
-        dev_stmt = dev_stmt.where(Device.site_id == site_id)
+        dev_clauses.append(Device.site_id == site_id)
     elif allowed_site_ids is not None:
-        dev_stmt = dev_stmt.where(Device.site_id.in_(allowed_site_ids))
-    devices = list(db.scalars(dev_stmt))
-    dev_by_id: dict[int, Device] = {d.id: d for d in devices}
-    dev_by_site_ip: dict[tuple[int | None, str], Device] = {(d.site_id, d.ip_address): d for d in devices}
+        dev_clauses.append(Device.site_id.in_(allowed_site_ids))
+
+    dev_stmt = select(
+        Device.id,
+        Device.device_uid,
+        Device.site_id,
+        Device.ip_address,
+        Device.hostname,
+        Device.category,
+        Device.vendor,
+        Device.status,
+    )
+    if dev_clauses:
+        dev_stmt = dev_stmt.where(*dev_clauses)
+    devices = [
+        SimpleNamespace(
+            id=r[0],
+            device_uid=r[1],
+            site_id=r[2],
+            ip_address=r[3],
+            hostname=r[4],
+            category=r[5],
+            vendor=r[6],
+            status=r[7],
+        )
+        for r in db.execute(dev_stmt).all()
+    ]
+    dev_by_id: dict[int, Any] = {d.id: d for d in devices}
+    dev_by_site_ip: dict[tuple[int | None, str], Any] = {(d.site_id, d.ip_address): d for d in devices}
     dev_ids = set(dev_by_id.keys())
 
     # Layer: Sites overview (pure site aggregation)
@@ -135,25 +248,33 @@ def build_layered_topology(
             "limitations": ["No devices found in selected scope."],
         }
 
-    # 2. Load topology edges strictly within same site_id
+    # 2. Load topology edges strictly within same site_id via JOIN Device
+    iface_stmt = select(NetworkInterface.id, NetworkInterface.device_id, NetworkInterface.name).join(
+        Device, NetworkInterface.device_id == Device.id
+    )
+    if dev_clauses:
+        iface_stmt = iface_stmt.where(*dev_clauses)
     interfaces = {
-        i.id: i
-        for i in db.scalars(select(NetworkInterface).where(NetworkInterface.device_id.in_(dev_ids)))
+        r[0]: SimpleNamespace(id=r[0], device_id=r[1], name=r[2])
+        for r in db.execute(iface_stmt).all()
     }
-    iface_ids = set(interfaces.keys())
-    neighbors = (
-        list(db.scalars(select(NeighborObservation).where(NeighborObservation.local_interface_id.in_(iface_ids))))
-        if iface_ids
-        else []
+    nb_stmt = (
+        select(NeighborObservation)
+        .join(NetworkInterface, NeighborObservation.local_interface_id == NetworkInterface.id)
+        .join(Device, NetworkInterface.device_id == Device.id)
     )
-    assignments = list(
-        db.scalars(
-            select(HotelRoomAssignment).where(
-                HotelRoomAssignment.device_id.in_(dev_ids),
-                HotelRoomAssignment.switch_ip.is_not(None),
-            )
-        )
+    if dev_clauses:
+        nb_stmt = nb_stmt.where(*dev_clauses)
+    neighbors = list(db.scalars(nb_stmt)) if interfaces else []
+
+    assign_stmt = (
+        select(HotelRoomAssignment)
+        .join(Device, HotelRoomAssignment.device_id == Device.id)
+        .where(HotelRoomAssignment.switch_ip.is_not(None))
     )
+    if dev_clauses:
+        assign_stmt = assign_stmt.where(*dev_clauses)
+    assignments = list(db.scalars(assign_stmt))
 
     raw_edges: list[dict[str, Any]] = []
     adj_undirected: dict[int, set[int]] = defaultdict(set)
@@ -235,19 +356,26 @@ def build_layered_topology(
     dev_group_map: dict[int, str] = {}
     if group_by == "device_group":
         groups_by_id = {g.id: g.name for g in db.scalars(select(DeviceGroup))}
-        for gm in db.scalars(select(DeviceGroupMember).where(DeviceGroupMember.device_id.in_(dev_ids))):
+        gm_stmt = select(DeviceGroupMember).join(Device, DeviceGroupMember.device_id == Device.id)
+        if dev_clauses:
+            gm_stmt = gm_stmt.where(*dev_clauses)
+        for gm in db.scalars(gm_stmt):
             if gm.group_id in groups_by_id and gm.device_id not in dev_group_map:
                 dev_group_map[gm.device_id] = groups_by_id[gm.group_id]
 
     recent_cutoff = ref_now - timedelta(hours=24)
     topo_change_dev_ids: set[int] = set()
-    for ch_dev_id in db.scalars(
-        select(InfrastructureChange.device_id).where(
-            InfrastructureChange.device_id.in_(dev_ids),
+    chg_stmt = (
+        select(InfrastructureChange.device_id)
+        .join(Device, InfrastructureChange.device_id == Device.id)
+        .where(
             InfrastructureChange.created_at >= recent_cutoff,
             InfrastructureChange.category.in_(("topology_link", "flapping", "incident")),
         )
-    ):
+    )
+    if dev_clauses:
+        chg_stmt = chg_stmt.where(*dev_clauses)
+    for ch_dev_id in db.scalars(chg_stmt):
         if ch_dev_id is not None:
             topo_change_dev_ids.add(ch_dev_id)
 
@@ -260,7 +388,7 @@ def build_layered_topology(
             allowed_site_ids=allowed_site_ids,
             hours=24,
             include_stale=include_stale,
-            now=ref_now,
+            now=now,
         )
         for grp in rca_report.get("groups", []):
             if grp.get("root_cause_confirmed"):
@@ -434,7 +562,7 @@ def build_layered_topology(
     if hidden_nodes > 0:
         limitations.append(f"{hidden_nodes} node(s) collapsed or truncated for performance (max_nodes={bounded_max}).")
 
-    return {
+    result = {
         "generated_at": ref_now.isoformat(),
         "layer": layer,
         "group_by": group_by,
@@ -451,3 +579,10 @@ def build_layered_topology(
         "active_chain_edge_ids": sorted(active_chain_edge_ids),
         "limitations": limitations,
     }
+    if use_cache:
+        with _TOPOLOGY_CACHE_LOCK:
+            if len(_TOPOLOGY_CACHE) >= 128:
+                oldest_key = min(_TOPOLOGY_CACHE, key=lambda k: _TOPOLOGY_CACHE[k][0])
+                _TOPOLOGY_CACHE.pop(oldest_key, None)
+            _TOPOLOGY_CACHE[cache_key] = (time.monotonic(), result)
+    return result

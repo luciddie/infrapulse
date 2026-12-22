@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import os
+import threading
+import time
 from uuid import UUID
 
 from sqlalchemy import case, func, or_, select, text
@@ -29,6 +32,11 @@ DEFAULT_BUCKET_MINUTES: dict[str, int] = {
 }
 
 STALE_THRESHOLD_SECONDS = 900  # 15 minutes
+
+_SLA_CACHE_LOCK = threading.Lock()
+_SLA_CACHE: dict[tuple, tuple[float, dict]] = {}
+_SLA_INFLIGHT: dict[tuple, threading.Lock] = {}
+_SLA_CACHE_TTL_SEC = 5.0
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -111,6 +119,72 @@ def compute_sla_analytics(
     now: datetime | None = None,
 ) -> dict:
     """Compute availability, uptime/downtime, MTTR/MTBF, latency, and packet loss via batched SQL."""
+    use_cache = (
+        start_at is None
+        and end_at is None
+        and now is None
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+    )
+    cache_key = (window, sla_target_pct, group_id, (q or "").strip().lower(), limit, offset)
+    inflight_lock: threading.Lock | None = None
+    if use_cache:
+        now_mono = time.monotonic()
+        with _SLA_CACHE_LOCK:
+            hit = _SLA_CACHE.get(cache_key)
+            if hit is not None and (now_mono - hit[0]) < _SLA_CACHE_TTL_SEC:
+                return hit[1]
+            inflight_lock = _SLA_INFLIGHT.setdefault(cache_key, threading.Lock())
+        inflight_lock.acquire()
+        try:
+            now_mono = time.monotonic()
+            with _SLA_CACHE_LOCK:
+                hit = _SLA_CACHE.get(cache_key)
+                if hit is not None and (now_mono - hit[0]) < _SLA_CACHE_TTL_SEC:
+                    return hit[1]
+            return _compute_sla_analytics_uncached(
+                db,
+                window=window,
+                start_at=start_at,
+                end_at=end_at,
+                sla_target_pct=sla_target_pct,
+                group_id=group_id,
+                q=q,
+                limit=limit,
+                offset=offset,
+                now=now,
+                cache_key=cache_key,
+            )
+        finally:
+            inflight_lock.release()
+    return _compute_sla_analytics_uncached(
+        db,
+        window=window,
+        start_at=start_at,
+        end_at=end_at,
+        sla_target_pct=sla_target_pct,
+        group_id=group_id,
+        q=q,
+        limit=limit,
+        offset=offset,
+        now=now,
+        cache_key=None,
+    )
+
+
+def _compute_sla_analytics_uncached(
+    db: Session,
+    *,
+    window: str = "24h",
+    start_at: datetime | None = None,
+    end_at: datetime | None = None,
+    sla_target_pct: float = 99.9,
+    group_id: int | None = None,
+    q: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    now: datetime | None = None,
+    cache_key: tuple | None = None,
+) -> dict:
     current = _ensure_utc(now or datetime.now(timezone.utc))
     w_start, w_end, resolved_window = resolve_window_bounds(
         window, start_at=start_at, end_at=end_at, now=current
@@ -389,7 +463,7 @@ def compute_sla_analytics(
         for g in sorted(group_acc.values(), key=lambda x: x["group_name"].lower())
     ]
 
-    return {
+    result = {
         "window": resolved_window,
         "start_at": w_start.isoformat(),
         "end_at": w_end.isoformat(),
@@ -411,6 +485,13 @@ def compute_sla_analytics(
         "groups": groups_summary,
         "devices": items,
     }
+    if cache_key is not None:
+        with _SLA_CACHE_LOCK:
+            if len(_SLA_CACHE) >= 128:
+                oldest_key = min(_SLA_CACHE, key=lambda k: _SLA_CACHE[k][0])
+                _SLA_CACHE.pop(oldest_key, None)
+            _SLA_CACHE[cache_key] = (time.monotonic(), result)
+    return result
 
 
 def compute_device_timeseries(
