@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.integrations.sdk import NormalizedObservation
@@ -221,68 +222,136 @@ def seed_topology_lab_scenario(db: Session) -> dict:
         source_host="192.0.2.10",
     )
 
-    iface_core = NetworkInterface(
-        device_id=created["192.0.2.10"].id,
-        collector="lldp",
-        interface_key="Te1/0/2",
-        name="Te1/0/2",
-        admin_status="up",
-        oper_status="up",
+    iface_core = db.scalar(
+        select(NetworkInterface).where(
+            NetworkInterface.device_id == created["192.0.2.10"].id,
+            NetworkInterface.collector == "lldp",
+            NetworkInterface.interface_key == "Te1/0/2",
+        )
     )
-    iface_access = NetworkInterface(
-        device_id=created["192.0.2.11"].id,
-        collector="lldp",
-        interface_key="Gi1/0/3",
-        name="Gi1/0/3",
-        admin_status="up",
-        oper_status="up",
+    if iface_core is None:
+        iface_core = NetworkInterface(
+            device_id=created["192.0.2.10"].id,
+            collector="lldp",
+            interface_key="Te1/0/2",
+            name="Te1/0/2",
+            admin_status="up",
+            oper_status="up",
+        )
+        db.add(iface_core)
+    else:
+        iface_core.admin_status = "up"
+        iface_core.oper_status = "up"
+
+    iface_access = db.scalar(
+        select(NetworkInterface).where(
+            NetworkInterface.device_id == created["192.0.2.11"].id,
+            NetworkInterface.collector == "lldp",
+            NetworkInterface.interface_key == "Gi1/0/3",
+        )
     )
-    db.add_all([iface_core, iface_access])
+    if iface_access is None:
+        iface_access = NetworkInterface(
+            device_id=created["192.0.2.11"].id,
+            collector="lldp",
+            interface_key="Gi1/0/3",
+            name="Gi1/0/3",
+            admin_status="up",
+            oper_status="up",
+        )
+        db.add(iface_access)
+    else:
+        iface_access.admin_status = "up"
+        iface_access.oper_status = "up"
     db.flush()
 
-    db.add_all([
-        NeighborObservation(
-            local_interface_id=iface_core.id,
-            protocol="lldp",
-            remote_chassis_id="00:11:22:33:44:11",
-            remote_port_id="Te1/0/1",
-            remote_device_id=created["192.0.2.11"].id,
-            expires_at=now + timedelta(hours=1),
-        ),
-        NeighborObservation(
-            local_interface_id=iface_access.id,
-            protocol="fdb",
-            remote_chassis_id="00:11:22:33:44:a1",
-            remote_port_id="eth0",
-            remote_device_id=created["192.0.2.101"].id,
-            expires_at=now - timedelta(minutes=10),
-        ),
-    ])
+    nbr_core = db.scalar(
+        select(NeighborObservation).where(
+            NeighborObservation.local_interface_id == iface_core.id,
+            NeighborObservation.protocol == "lldp",
+            NeighborObservation.remote_chassis_id == "00:11:22:33:44:11",
+            NeighborObservation.remote_port_id == "Te1/0/1",
+        )
+    )
+    if nbr_core is None:
+        db.add(
+            NeighborObservation(
+                local_interface_id=iface_core.id,
+                protocol="lldp",
+                remote_chassis_id="00:11:22:33:44:11",
+                remote_port_id="Te1/0/1",
+                remote_device_id=created["192.0.2.11"].id,
+                expires_at=now + timedelta(hours=1),
+            )
+        )
+    else:
+        nbr_core.remote_device_id = created["192.0.2.11"].id
+        nbr_core.expires_at = now + timedelta(hours=1)
 
-    agent = NetworkAgent(
-        name="topology-lab-agent",
-        token_hash="lab-token-hash-only",
-        status="offline",
-        last_heartbeat_at=now - timedelta(minutes=15),
+    nbr_access = db.scalar(
+        select(NeighborObservation).where(
+            NeighborObservation.local_interface_id == iface_access.id,
+            NeighborObservation.protocol == "fdb",
+            NeighborObservation.remote_chassis_id == "00:11:22:33:44:a1",
+            NeighborObservation.remote_port_id == "eth0",
+        )
     )
-    db.add(agent)
+    if nbr_access is None:
+        db.add(
+            NeighborObservation(
+                local_interface_id=iface_access.id,
+                protocol="fdb",
+                remote_chassis_id="00:11:22:33:44:a1",
+                remote_port_id="eth0",
+                remote_device_id=created["192.0.2.101"].id,
+                expires_at=now - timedelta(minutes=10),
+            )
+        )
+    else:
+        nbr_access.remote_device_id = created["192.0.2.101"].id
+        nbr_access.expires_at = now - timedelta(minutes=10)
+
+    agent = db.scalar(select(NetworkAgent).where(NetworkAgent.name == "topology-lab-agent"))
+    if agent is None:
+        agent = NetworkAgent(
+            name="topology-lab-agent",
+            token_hash="lab-token-hash-only",
+            status="offline",
+            last_heartbeat_at=now - timedelta(minutes=15),
+        )
+        db.add(agent)
+    else:
+        agent.status = "offline"
+        agent.last_heartbeat_at = now - timedelta(minutes=15)
     db.flush()
-    policy = MonitoringPolicy(
-        name="Lab Core 60s",
-        agent_id=agent.id,
-        interval_seconds=60,
-        device_ids_json=[created["192.0.2.1"].id, created["192.0.2.11"].id],
-    )
-    db.add(policy)
+
+    policy = db.scalar(select(MonitoringPolicy).where(MonitoringPolicy.name == "Lab Core 60s"))
+    if policy is None:
+        policy = MonitoringPolicy(
+            name="Lab Core 60s",
+            agent_id=agent.id,
+            interval_seconds=60,
+            device_ids_json=[created["192.0.2.1"].id, created["192.0.2.11"].id],
+        )
+        db.add(policy)
+    else:
+        policy.agent_id = agent.id
+        policy.device_ids_json = [created["192.0.2.1"].id, created["192.0.2.11"].id]
     db.flush()
 
     for dev in (created["192.0.2.11"], created["192.0.2.50"]):
         dev.status = "offline"
-        for _ in range(3):
-            db.add(HealthCheck(device_id=dev.id, status="no_response", latency_ms=None))
-    db.flush()
-    process_health_check(db, created["192.0.2.11"].id, "no_response")
-    process_health_check(db, created["192.0.2.50"].id, "no_response")
+        recent_check = db.scalar(
+            select(HealthCheck.id).where(
+                HealthCheck.device_id == dev.id,
+                HealthCheck.checked_at >= now - timedelta(minutes=5),
+            ).limit(1)
+        )
+        if recent_check is None:
+            for _ in range(3):
+                db.add(HealthCheck(device_id=dev.id, status="no_response", latency_ms=None))
+            db.flush()
+            process_health_check(db, dev.id, "no_response")
 
     freshness = compute_monitoring_freshness(db, limit=50)
     db.commit()
