@@ -58,9 +58,10 @@ def resolve_policy_devices(db: Session, policy: MonitoringPolicy) -> list[Device
         ids.update(member_ids)
     if not ids:
         return []
-    return list(
-        db.scalars(select(Device).where(Device.id.in_(sorted(ids))).order_by(Device.id.asc()))
-    )
+    stmt = select(Device).where(Device.id.in_(sorted(ids))).order_by(Device.id.asc())
+    if policy.site_id is not None:
+        stmt = stmt.where(Device.site_id == policy.site_id)
+    return list(db.scalars(stmt))
 
 
 def evaluate_policy_once(db: Session, policy: MonitoringPolicy, now: datetime | None = None) -> dict:

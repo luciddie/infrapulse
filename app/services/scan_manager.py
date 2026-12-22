@@ -35,7 +35,8 @@ class ScanManager:
                 scans.create_scan(
                     db,
                     scan_id,
-                    params["cidr"]
+                    params["cidr"],
+                    site_id=params.get("site_id"),
                 )
 
             self.active_scan_id = scan_id
@@ -71,7 +72,8 @@ class ScanManager:
                 )
 
             enforce_network_policy(params["cidr"])
-            results = scan_network(**params)
+            scan_params = {k: v for k, v in params.items() if k != "site_id"}
+            results = scan_network(**scan_params)
 
             with SessionLocal.begin() as db:
                 scans.complete_scan(

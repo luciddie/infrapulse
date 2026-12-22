@@ -22,6 +22,11 @@ class ReportSchedule(Base):
         ForeignKey("device_groups.id", ondelete="SET NULL"),
         nullable=True,
     )
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     recipient_channel: Mapped[str] = mapped_column(String(32), default="archive")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

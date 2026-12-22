@@ -49,6 +49,7 @@ def serialize_agent(agent: NetworkAgent, now: datetime | None = None) -> dict:
         "platform": agent.platform,
         "agent_version": agent.agent_version,
         "status": effective_agent_status(agent, now=ref),
+        "site_id": agent.site_id,
         "heartbeat_age_seconds": age_seconds,
         "allowed_cidrs": agent.allowed_cidrs,
         "interfaces": agent.interfaces_json or [],
@@ -103,6 +104,7 @@ def create_agent(
     name: str,
     allowed_cidrs: str = "192.168.0.0/20",
     platform: str = "windows",
+    site_id: int | None = None,
 ) -> tuple[NetworkAgent, str]:
     token = generate_agent_token()
     agent = NetworkAgent(
@@ -110,6 +112,7 @@ def create_agent(
         platform=platform,
         token_hash=hash_agent_token(token),
         status="offline",
+        site_id=site_id,
         allowed_cidrs=allowed_cidrs.strip(),
     )
     db.add(agent)
@@ -444,7 +447,9 @@ def complete_job_with_results(
             continue
         seen_ips.add(ip)
         if job.job_type == "ping_batch":
-            dev = get_device_by_ip(db, ip)
+            agent_row = db.get(NetworkAgent, job.agent_id)
+            agent_site_id = agent_row.site_id if agent_row else None
+            dev = get_device_by_ip(db, ip, site_id=agent_site_id)
             if dev is not None:
                 status_val = "online" if host.get("status") == "online" else "no_response"
                 create_health_check(
@@ -460,11 +465,14 @@ def complete_job_with_results(
                     dev.last_seen = now
                     online_count += 1
         elif host.get("status") == "online":
+            agent_row = db.get(NetworkAgent, job.agent_id)
+            agent_site_id = agent_row.site_id if agent_row else None
             # Upsert online devices; never blindly mark non-responding hosts offline
             upsert_device(
                 db,
                 {
                     "ip": ip,
+                    "site_id": agent_site_id,
                     "mac": host.get("mac"),
                     "hostname": host.get("hostname"),
                     "vendor": host.get("vendor"),

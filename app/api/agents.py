@@ -3,7 +3,7 @@ from ipaddress import IPv4Address, IPv4Network
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.network_agent import NetworkAgent
 from app.repositories import network_agents as repo
-from app.security import NetworkPolicyError, enforce_network_policy
+from app.security import NetworkPolicyError, enforce_network_policy, ensure_site_access, get_allowed_site_ids
 
 logger = logging.getLogger("infrapulse.agents")
 
@@ -23,6 +23,7 @@ class AgentCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
     allowed_cidrs: str = Field(default="192.168.0.0/20", max_length=512)
     platform: Literal["windows"] = "windows"
+    site_id: int | None = None
 
     @field_validator("allowed_cidrs")
     @classmethod
@@ -120,13 +121,26 @@ def require_agent_token(
 
 
 @router.get("")
-def list_agents_endpoint(db: Session = Depends(get_db)):
+def list_agents_endpoint(
+    request: Request,
+    site_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
     agents = repo.list_agents(db)
+    if site_id is not None:
+        agents = [a for a in agents if a.site_id == site_id]
+    if allowed is not None:
+        agents = [a for a in agents if a.site_id in allowed]
     return {"agents": [repo.serialize_agent(a) for a in agents]}
 
 
 @router.post("", status_code=201)
-def create_agent_endpoint(payload: AgentCreateRequest, db: Session = Depends(get_db)):
+def create_agent_endpoint(payload: AgentCreateRequest, request: Request, db: Session = Depends(get_db)):
+    if payload.site_id is not None:
+        ensure_site_access(request, db, payload.site_id)
     try:
         for cidr in payload.allowed_cidrs.split(","):
             enforce_network_policy(cidr.strip())
@@ -135,6 +149,7 @@ def create_agent_endpoint(payload: AgentCreateRequest, db: Session = Depends(get
             name=payload.name,
             allowed_cidrs=payload.allowed_cidrs,
             platform=payload.platform,
+            site_id=payload.site_id,
         )
         db.commit()
     except NetworkPolicyError as exc:
@@ -189,10 +204,11 @@ def list_jobs_endpoint(limit: int = 50, db: Session = Depends(get_db)):
 
 
 @router.post("/jobs", status_code=201)
-def create_job_endpoint(payload: AgentJobCreateRequest, db: Session = Depends(get_db)):
+def create_job_endpoint(payload: AgentJobCreateRequest, request: Request, db: Session = Depends(get_db)):
     agent = repo.get_agent(db, payload.agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
+    ensure_site_access(request, db, agent.site_id)
     if agent.status == "disabled":
         raise HTTPException(status_code=409, detail="Agent is disabled")
 

@@ -33,6 +33,9 @@ class MonitoringPolicy(Base):
     agent_id: Mapped[int] = mapped_column(
         ForeignKey("network_agents.id", ondelete="CASCADE"), nullable=False
     )
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     device_group_id: Mapped[int | None] = mapped_column(
         ForeignKey("device_groups.id", ondelete="SET NULL"), nullable=True
     )

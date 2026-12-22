@@ -25,6 +25,9 @@ class MaintenanceWindow(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str] = mapped_column(String(255))
     target_type: Mapped[str] = mapped_column(String(16))
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     source_group_id: Mapped[int | None] = mapped_column(Integer)
     source_group_name: Mapped[str | None] = mapped_column(String(80))
 

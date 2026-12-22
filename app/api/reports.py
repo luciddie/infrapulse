@@ -3,13 +3,15 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models.device import Device
 from app.models.report_schedule import ReportRun, ReportSchedule
+from app.security import ensure_site_access, get_allowed_site_ids
 from app.services.reports import (
     build_report,
     compute_next_run,
@@ -31,6 +33,7 @@ class ReportScheduleCreate(BaseModel):
     window: Literal["24h", "7d", "30d", "90d"] = "7d"
     sla_target_pct: float = Field(default=99.9, ge=50.0, le=100.0)
     group_id: int | None = Field(default=None, ge=1)
+    site_id: int | None = Field(default=None, ge=1)
     recipient_channel: Literal["archive", "telegram"] = "archive"
     enabled: bool = True
 
@@ -51,6 +54,7 @@ def _serialize_schedule(row: ReportSchedule) -> dict:
         "window": row.window,
         "sla_target_pct": row.sla_target_pct,
         "group_id": row.group_id,
+        "site_id": row.site_id,
         "recipient_channel": row.recipient_channel,
         "enabled": row.enabled,
         "last_run_at": row.last_run_at.isoformat() if row.last_run_at else None,
@@ -62,48 +66,22 @@ def _serialize_schedule(row: ReportSchedule) -> dict:
 
 @router.get("/preview")
 def preview_report(
+    request: Request,
     report_type: ReportType = Query(default="inventory"),
     window: Literal["24h", "7d", "30d", "90d", "custom"] = Query(default="7d"),
     start_at: datetime | None = Query(default=None),
     end_at: datetime | None = Query(default=None),
     sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
     group_id: int | None = Query(default=None, ge=1),
+    site_id: int | None = Query(default=None, ge=1),
     status: str | None = Query(default=None, max_length=32),
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=200, ge=1, le=1000),
     db: Session = Depends(get_db),
 ):
-    try:
-        return build_report(
-            db,
-            report_type=report_type,
-            window=window,
-            start_at=start_at,
-            end_at=end_at,
-            sla_target_pct=sla_target,
-            group_id=group_id,
-            status_filter=status,
-            q=q,
-            limit=limit,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@router.get("/export")
-def export_report(
-    report_type: ReportType = Query(default="inventory"),
-    format: Literal["csv", "pdf"] = Query(default="csv"),
-    window: Literal["24h", "7d", "30d", "90d", "custom"] = Query(default="7d"),
-    start_at: datetime | None = Query(default=None),
-    end_at: datetime | None = Query(default=None),
-    sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
-    group_id: int | None = Query(default=None, ge=1),
-    status: str | None = Query(default=None, max_length=32),
-    q: str | None = Query(default=None, max_length=200),
-    limit: int = Query(default=500, ge=1, le=5000),
-    db: Session = Depends(get_db),
-):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
     try:
         report = build_report(
             db,
@@ -117,6 +95,63 @@ def export_report(
             q=q,
             limit=limit,
         )
+        if site_id is not None or allowed is not None:
+            dev_stmt = select(Device.id)
+            if site_id is not None:
+                dev_stmt = dev_stmt.where(Device.site_id == site_id)
+            if allowed is not None:
+                dev_stmt = dev_stmt.where(Device.site_id.in_(allowed))
+            allowed_dev_ids = set(db.scalars(dev_stmt).all())
+            if isinstance(report.get("rows"), list):
+                report["rows"] = [r for r in report["rows"] if r.get("device_id", r.get("id")) in allowed_dev_ids]
+                report["row_count"] = len(report["rows"])
+        return report
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/export")
+def export_report(
+    request: Request,
+    report_type: ReportType = Query(default="inventory"),
+    format: Literal["csv", "pdf"] = Query(default="csv"),
+    window: Literal["24h", "7d", "30d", "90d", "custom"] = Query(default="7d"),
+    start_at: datetime | None = Query(default=None),
+    end_at: datetime | None = Query(default=None),
+    sla_target: float = Query(default=99.9, ge=50.0, le=100.0),
+    group_id: int | None = Query(default=None, ge=1),
+    site_id: int | None = Query(default=None, ge=1),
+    status: str | None = Query(default=None, max_length=32),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=500, ge=1, le=5000),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    try:
+        report = build_report(
+            db,
+            report_type=report_type,
+            window=window,
+            start_at=start_at,
+            end_at=end_at,
+            sla_target_pct=sla_target,
+            group_id=group_id,
+            status_filter=status,
+            q=q,
+            limit=limit,
+        )
+        if site_id is not None or allowed is not None:
+            dev_stmt = select(Device.id)
+            if site_id is not None:
+                dev_stmt = dev_stmt.where(Device.site_id == site_id)
+            if allowed is not None:
+                dev_stmt = dev_stmt.where(Device.site_id.in_(allowed))
+            allowed_dev_ids = set(db.scalars(dev_stmt).all())
+            if isinstance(report.get("rows"), list):
+                report["rows"] = [r for r in report["rows"] if r.get("device_id", r.get("id")) in allowed_dev_ids]
+                report["row_count"] = len(report["rows"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -140,13 +175,27 @@ def export_report(
 
 
 @router.get("/schedules")
-def list_report_schedules(db: Session = Depends(get_db)):
-    rows = list(db.scalars(select(ReportSchedule).order_by(ReportSchedule.id.asc())))
+def list_report_schedules(
+    request: Request,
+    site_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    stmt = select(ReportSchedule).order_by(ReportSchedule.id.asc())
+    if site_id is not None:
+        stmt = stmt.where(ReportSchedule.site_id == site_id)
+    if allowed is not None:
+        stmt = stmt.where(ReportSchedule.site_id.in_(allowed))
+    rows = list(db.scalars(stmt))
     return {"total": len(rows), "schedules": [_serialize_schedule(r) for r in rows]}
 
 
 @router.post("/schedules", status_code=201)
-def create_report_schedule(payload: ReportScheduleCreate, db: Session = Depends(get_db)):
+def create_report_schedule(payload: ReportScheduleCreate, request: Request, db: Session = Depends(get_db)):
+    if payload.site_id is not None:
+        ensure_site_access(request, db, payload.site_id)
     now = datetime.now(timezone.utc)
     row = ReportSchedule(
         name=payload.name.strip(),
@@ -156,6 +205,7 @@ def create_report_schedule(payload: ReportScheduleCreate, db: Session = Depends(
         window=payload.window,
         sla_target_pct=payload.sla_target_pct,
         group_id=payload.group_id,
+        site_id=payload.site_id,
         recipient_channel=payload.recipient_channel,
         enabled=payload.enabled,
         next_run_at=compute_next_run(payload.cadence, now) if payload.enabled else None,

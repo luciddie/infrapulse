@@ -10,6 +10,7 @@ from app.database import get_db
 from app.models.device import Device
 from app.models.incident import Incident, IncidentHistory
 from app.models.topology import NeighborObservation, NetworkInterface
+from app.security import ensure_site_access, get_allowed_site_ids
 from app.repositories.incidents import (
     acknowledge_incident,
     list_incidents,
@@ -66,22 +67,45 @@ def serialize_incident(incident: Incident, device: Device | None = None) -> dict
 
 @router.get("/incidents")
 def get_incidents(
+    request: Request,
     status: Literal["open", "resolved"] | None = None,
     severity: Literal["critical", "warning", "info"] | None = None,
     acknowledged: bool | None = None,
+    site_id: int | None = Query(default=None, ge=1),
     q: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
-    incidents = list_incidents(
-        db,
-        status=status,
-        severity=severity,
-        acknowledged=acknowledged,
-        q=q,
-        limit=limit,
-        offset=offset,
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    stmt_list = select(Incident)
+    if status is not None:
+        stmt_list = stmt_list.where(Incident.status == status)
+    if severity is not None:
+        stmt_list = stmt_list.where(Incident.severity == severity)
+    if acknowledged is True:
+        stmt_list = stmt_list.where(Incident.acknowledged_at.is_not(None))
+    elif acknowledged is False:
+        stmt_list = stmt_list.where(Incident.acknowledged_at.is_(None))
+    if site_id is not None:
+        stmt_list = stmt_list.where(Incident.site_id == site_id)
+    if allowed is not None:
+        stmt_list = stmt_list.where(Incident.site_id.in_(allowed))
+    if q is not None and q.strip():
+        pattern = f"%{q.strip()}%"
+        stmt_list = stmt_list.join(Device, Device.id == Incident.device_id).where(
+            Incident.reason.ilike(pattern)
+            | Device.ip_address.ilike(pattern)
+            | Device.hostname.ilike(pattern)
+        )
+    incidents = list(
+        db.scalars(
+            stmt_list.order_by(Incident.started_at.desc(), Incident.id.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
     )
 
     stmt = select(func.count(Incident.id))
@@ -93,6 +117,10 @@ def get_incidents(
         stmt = stmt.where(Incident.acknowledged_at.is_not(None))
     elif acknowledged is False:
         stmt = stmt.where(Incident.acknowledged_at.is_(None))
+    if site_id is not None:
+        stmt = stmt.where(Incident.site_id == site_id)
+    if allowed is not None:
+        stmt = stmt.where(Incident.site_id.in_(allowed))
     if q is not None and q.strip():
         pattern = f"%{q.strip()}%"
         stmt = stmt.join(Device, Device.id == Incident.device_id).where(
@@ -266,6 +294,7 @@ def get_incident(incident_id: int, db: Session = Depends(get_db)):
     incident = db.get(Incident, incident_id)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
+    ensure_site_access(request, db, incident.site_id)
     device = db.get(Device, incident.device_id)
     return serialize_incident(incident, device)
 
@@ -306,6 +335,7 @@ def post_acknowledge_incident(
     incident = db.get(Incident, incident_id)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
+    ensure_site_access(request, db, incident.site_id)
     actor = _actor_from_request(request)
     acknowledge_incident(
         db,
@@ -329,6 +359,7 @@ def post_resolve_incident(
     incident = db.get(Incident, incident_id)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
+    ensure_site_access(request, db, incident.site_id)
     if incident.status == "resolved":
         device = db.get(Device, incident.device_id)
         return {"incident": serialize_incident(incident, device)}

@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -13,7 +13,7 @@ from app.integrations.sdk import get_connector
 from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
 from app.models.network_agent import IntegrationSnapshot, NetworkAgent
 from app.repositories import network_agents as agent_repo
-from app.security import NetworkPolicyError, enforce_network_policy
+from app.security import NetworkPolicyError, enforce_network_policy, ensure_site_access, get_allowed_site_ids
 from app.services.credentials import decrypt_credentials, encrypt_credentials
 from app.services.integration_mock import collect_mock_observations
 from app.services.mikrotik_correlation import correlate_mikrotik_observations
@@ -26,6 +26,7 @@ class ConnectionCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
     vendor: Literal["mikrotik", "origo", "cudy", "snmp", "lldp", "fdb", "generic"]
     host: str = Field(..., min_length=1, max_length=120)
+    site_id: int | None = None
     port: int | None = Field(default=None, ge=1, le=65535)
     protocol: str = Field(default="readonly", max_length=32)
     enabled: bool = True
@@ -65,6 +66,7 @@ def _serialize_connection(c: IntegrationConnection) -> dict:
         "name": c.name,
         "vendor": c.vendor,
         "host": c.host,
+        "site_id": c.site_id,
         "port": c.port,
         "protocol": c.protocol,
         "enabled": c.enabled,
@@ -99,13 +101,27 @@ def _serialize_run(r: IntegrationCollectionRun) -> dict:
 
 
 @router.get("/connections")
-def list_connections(db: Session = Depends(get_db)):
-    rows = list(db.scalars(select(IntegrationConnection).order_by(IntegrationConnection.id.asc())))
+def list_connections(
+    request: Request,
+    site_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    stmt = select(IntegrationConnection).order_by(IntegrationConnection.id.asc())
+    if site_id is not None:
+        stmt = stmt.where(IntegrationConnection.site_id == site_id)
+    if allowed is not None:
+        stmt = stmt.where(IntegrationConnection.site_id.in_(allowed))
+    rows = list(db.scalars(stmt))
     return {"connections": [_serialize_connection(c) for c in rows]}
 
 
 @router.post("/connections", status_code=201)
-def create_connection(payload: ConnectionCreateRequest, db: Session = Depends(get_db)):
+def create_connection(payload: ConnectionCreateRequest, request: Request, db: Session = Depends(get_db)):
+    if payload.site_id is not None:
+        ensure_site_access(request, db, payload.site_id)
     try:
         enforce_network_policy(payload.host)
     except NetworkPolicyError as exc:
@@ -119,6 +135,7 @@ def create_connection(payload: ConnectionCreateRequest, db: Session = Depends(ge
         name=payload.name.strip(),
         vendor=payload.vendor,
         host=payload.host.strip(),
+        site_id=payload.site_id,
         port=payload.port,
         protocol=payload.protocol,
         enabled=payload.enabled,

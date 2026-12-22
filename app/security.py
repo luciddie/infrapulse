@@ -9,6 +9,7 @@ from ipaddress import IPv4Network
 
 from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -123,6 +124,43 @@ def require_admin(request: Request) -> None:
     if role != "admin":
         logger.warning("event=rbac_admin_denied role=%s path=%s", role, request.url.path)
         raise HTTPException(status_code=403, detail="Administrator role required")
+
+
+def get_allowed_site_ids(request: Request, db: Session) -> set[int] | None:
+    """Return allowed site IDs for the current principal, or None for unrestricted access."""
+    if not settings.api_auth_enabled:
+        return None
+    cached = getattr(request.state, "allowed_site_ids", "UNSET")
+    if cached != "UNSET":
+        return cached
+    auth_user = getattr(request.state, "auth_user", None)
+    if not isinstance(auth_user, dict) or auth_user.get("role") == "admin":
+        request.state.allowed_site_ids = None
+        return None
+    user_id = auth_user.get("id")
+    if not user_id:
+        request.state.allowed_site_ids = None
+        return None
+    from app.models.site import UserSiteScope
+    rows = list(
+        db.scalars(
+            select(UserSiteScope.site_id).where(UserSiteScope.user_id == int(user_id))
+        ).all()
+    )
+    # Backward compatibility: users without explicit site scopes retain global scope.
+    result = set(rows) if rows else None
+    request.state.allowed_site_ids = result
+    return result
+
+
+def ensure_site_access(request: Request, db: Session, site_id: int | None) -> None:
+    """Raise 403 when a site-scoped principal attempts to access another site or unscoped resource."""
+    allowed = get_allowed_site_ids(request, db)
+    if allowed is None:
+        return
+    if site_id is None or site_id not in allowed:
+        logger.warning("event=rbac_site_denied site_id=%s path=%s", site_id, request.url.path)
+        raise HTTPException(status_code=403, detail="Access denied for this site")
 
 
 class NetworkPolicyError(ValueError):

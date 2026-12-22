@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Float, String, DateTime, Text, Uuid, func
+from sqlalchemy import Boolean, Float, ForeignKey, Index, String, DateTime, Text, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -9,6 +9,14 @@ from app.database import Base
 
 class Device(Base):
     __tablename__ = "devices"
+    __table_args__ = (
+        Index(
+            "uq_devices_site_ip",
+            text("COALESCE(site_id, 0)"),
+            "ip_address",
+            unique=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(
         primary_key=True,
@@ -25,8 +33,13 @@ class Device(Base):
 
     ip_address: Mapped[str] = mapped_column(
         String(45),
-        unique=True,
         index=True
+    )
+
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     mac_address: Mapped[str | None] = mapped_column(

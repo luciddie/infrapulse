@@ -34,11 +34,15 @@ def is_globally_unique_candidate_mac(mac: str | None) -> bool:
 
 def get_device_by_ip(
     db: Session,
-    ip_address: str
+    ip_address: str,
+    *,
+    site_id: int | None = None,
 ) -> Device | None:
+    site_cond = Device.site_id == site_id if site_id is not None else Device.site_id.is_(None)
     return db.scalar(
         select(Device).where(
-            Device.ip_address == ip_address
+            Device.ip_address == ip_address,
+            site_cond,
         )
     )
 
@@ -131,8 +135,12 @@ def upsert_device(
     norm_mac = normalize_mac(raw_mac) or raw_mac
     hostname = data.get("hostname")
     vendor = data.get("vendor")
+    site_id = data.get("site_id")
+    site_cond = Device.site_id == site_id if site_id is not None else Device.site_id.is_(None)
 
-    existing_by_ip = db.scalar(select(Device).where(Device.ip_address == ip_addr).with_for_update())
+    existing_by_ip = db.scalar(
+        select(Device).where(Device.ip_address == ip_addr, site_cond).with_for_update()
+    )
     if existing_by_ip is not None:
         before = snapshot(existing_by_ip)
         prev_mac = normalize_mac(existing_by_ip.mac_address) or existing_by_ip.mac_address
@@ -167,7 +175,11 @@ def upsert_device(
 
     if norm_mac and is_globally_unique_candidate_mac(norm_mac):
         mac_matches = list(
-            db.scalars(select(Device).where(func.lower(Device.mac_address) == norm_mac).with_for_update()).all()
+            db.scalars(
+                select(Device)
+                .where(func.lower(Device.mac_address) == norm_mac, site_cond)
+                .with_for_update()
+            ).all()
         )
         if len(mac_matches) == 1:
             device = mac_matches[0]
@@ -195,6 +207,8 @@ def upsert_device(
 
     device = Device(
         ip_address=ip_addr,
+        site_id=site_id,
+        site=data.get("site"),
         mac_address=raw_mac,
         hostname=hostname,
         vendor=vendor,
@@ -214,6 +228,8 @@ def _device_filters(
     status: str | None,
     *,
     site: str | None = None,
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
     floor: str | None = None,
     zone: str | None = None,
     category: str | None = None,
@@ -237,6 +253,10 @@ def _device_filters(
         filters.append(Device.status == status)
     if site and site.strip():
         filters.append(Device.site == site.strip())
+    if site_id is not None:
+        filters.append(Device.site_id == site_id)
+    if allowed_site_ids is not None:
+        filters.append(Device.site_id.in_(allowed_site_ids))
     if floor and floor.strip():
         filters.append(Device.floor == floor.strip())
     if zone and zone.strip():
@@ -268,6 +288,8 @@ def list_devices(
     query: str | None = None,
     status: str | None = None,
     site: str | None = None,
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
     floor: str | None = None,
     zone: str | None = None,
     category: str | None = None,
@@ -294,6 +316,8 @@ def list_devices(
                 query,
                 status,
                 site=site,
+                site_id=site_id,
+                allowed_site_ids=allowed_site_ids,
                 floor=floor,
                 zone=zone,
                 category=category,
@@ -315,6 +339,8 @@ def count_devices(
     query: str | None = None,
     status: str | None = None,
     site: str | None = None,
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
     floor: str | None = None,
     zone: str | None = None,
     category: str | None = None,
@@ -327,6 +353,8 @@ def count_devices(
             query,
             status,
             site=site,
+            site_id=site_id,
+            allowed_site_ids=allowed_site_ids,
             floor=floor,
             zone=zone,
             category=category,
