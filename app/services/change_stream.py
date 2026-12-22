@@ -27,6 +27,7 @@ EVENT_CATEGORY_MAP: dict[str, tuple[str, str]] = {
     "METADATA_UPDATED": ("config_change", "info"),
     "INCIDENT_OPENED": ("incident", "critical"),
     "INCIDENT_RESOLVED": ("incident", "info"),
+    "RCA_ROOT_CAUSE_DETECTED": ("incident", "warning"),
 }
 
 
