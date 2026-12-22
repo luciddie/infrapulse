@@ -76,16 +76,21 @@ export function AgentsPage({
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [localRev, setLocalRev] = useState(0);
+  const [dataAvailable, setDataAvailable] = useState(false);
+  const [agentFilter, setAgentFilter] = useState('all');
+  const [jobFilter, setJobFilter] = useState('all');
+  const [agentQuery, setAgentQuery] = useState('');
+  const [rotatingId, setRotatingId] = useState<number|null>(null);
 
   // Registration form
-  const [agentName, setAgentName] = useState('cosmos-windows-agent');
-  const [allowedCidrs, setAllowedCidrs] = useState('192.168.0.0/20');
+  const [agentName, setAgentName] = useState('');
+  const [allowedCidrs, setAllowedCidrs] = useState('');
   const [issuedToken, setIssuedToken] = useState('');
   const [registerBusy, setRegisterBusy] = useState(false);
 
   // Scan launch form
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
-  const [targetCidr, setTargetCidr] = useState('192.168.0.0/20');
+  const [targetCidr, setTargetCidr] = useState('');
   const [jobType, setJobType] = useState<'scan_segmented' | 'scan_cidr'>('scan_segmented');
   const [interfaceIp, setInterfaceIp] = useState('');
   const [workers, setWorkers] = useState(4);
@@ -111,6 +116,7 @@ export function AgentsPage({
         const jData = (await jResp.json()) as { jobs: AgentJob[] };
         if (controller.signal.aborted) return;
 
+        setDataAvailable(true);
         setAgents(aData.agents);
         setJobs(jData.jobs);
         setError('');
@@ -124,7 +130,9 @@ export function AgentsPage({
         timer = setTimeout(load, hasActive ? 2500 : 10000);
       } catch (err) {
         if (!controller.signal.aborted) {
+          setDataAvailable(false);
           setError(err instanceof Error ? err.message : 'Unable to load agents');
+          timer = setTimeout(load, 10000);
         }
       } finally {
         if (!controller.signal.aborted) setBusy(false);
@@ -137,6 +145,8 @@ export function AgentsPage({
       if (timer) clearTimeout(timer);
     };
   }, [apiKey, revision, localRev]);
+
+  useEffect(() => { setAuthorized(false); }, [selectedAgentId, targetCidr, interfaceIp]);
 
   const selectedAgent = agents.find((a) => String(a.id) === selectedAgentId) ?? null;
   const physicalInterfaces = (selectedAgent?.interfaces ?? []).filter(
@@ -180,6 +190,9 @@ export function AgentsPage({
   }
 
   async function handleRotateToken(agentId: number) {
+    if (rotatingId !== null) return;
+    if (!window.confirm('Rotate this agent token? The previous token will be revoked.')) return;
+    setRotatingId(agentId);
     setError('');
     try {
       const resp = await fetch(`/api/agents/${agentId}/rotate-token`, {
@@ -192,12 +205,12 @@ export function AgentsPage({
       setLocalRev((n) => n + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Token rotation failed');
-    }
+    } finally { setRotatingId(null); }
   }
 
   async function handleStartJob(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedAgentId || !authorized || launchBusy) return;
+    if (!selectedAgentId || !targetCidr.trim() || !authorized || launchBusy) return;
     setLaunchBusy(true);
     setError('');
     try {
@@ -244,8 +257,11 @@ export function AgentsPage({
     }
   }
 
+  const visibleAgents = agents.filter(a=>(agentFilter==='all'||a.status===agentFilter)&&`${a.name} ${a.hostname ?? ''} ${a.allowed_cidrs}`.toLowerCase().includes(agentQuery.trim().toLowerCase()));
+  const visibleJobs = jobs.filter(j=>jobFilter==='all'||j.status===jobFilter);
+  const agentStats = [{key:'all',label:'Registered agents',count:agents.length},{key:'online',label:'Online',count:agents.filter(a=>a.status==='online').length},{key:'offline',label:'Offline',count:agents.filter(a=>a.status==='offline').length},{key:'disabled',label:'Disabled',count:agents.filter(a=>a.status==='disabled').length}];
   return (
-    <section>
+    <section className="agents-workspace">
       <div className="hero">
         <span className="eyebrow">INFRASTRUCTURE / WINDOWS NETWORK AGENTS</span>
         <h1>Network Agents</h1>
@@ -255,6 +271,7 @@ export function AgentsPage({
         </p>
       </div>
 
+      <div className="admin-kpi-grid" aria-label="Agent summary">{agentStats.map(stat=><button type="button" className={`admin-kpi ${agentFilter===stat.key?'active':''}`} aria-pressed={agentFilter===stat.key} key={stat.key} onClick={()=>setAgentFilter(stat.key)}><small>{stat.label}</small><strong className={stat.key==='offline'&&stat.count>0?'red':stat.key==='online'&&stat.count>0?'green':''}>{dataAvailable?stat.count:'—'}</strong></button>)}</div>
       {error && (
         <p role="alert" className="notice">
           {error}
@@ -276,7 +293,79 @@ export function AgentsPage({
         </section>
       )}
 
-      <div className="overview-grid">
+      <section className="panel workspace-table agents-list">
+        <div className="panel-head">
+          <h2>Registered Agents ({visibleAgents.length})</h2>
+          <button
+            type="button"
+            onClick={() => {
+              setLocalRev((n) => n + 1);
+              onInventoryUpdated();
+            }}
+          >
+            <RefreshCw size={15} /> Refresh
+          </button>
+        </div>
+        <div className="admin-list-filters"><label>Search agents<input aria-label="Search agents" placeholder="Name, host, network…" value={agentQuery} onChange={event=>setAgentQuery(event.target.value)}/></label><label>Agent status<select aria-label="Filter agents" value={agentFilter} onChange={event=>setAgentFilter(event.target.value)}><option value="all">All agents</option><option value="online">Online</option><option value="offline">Offline</option><option value="disabled">Disabled</option></select></label></div>
+        {!dataAvailable && !busy ? <p role="status" className="empty">Agent data unavailable.</p> : busy && agents.length === 0 ? (
+          <p role="status">Loading agents...</p>
+        ) : visibleAgents.length === 0 ? (
+          <p className="empty">{agents.length ? 'No matching agents.' : 'No network agents registered yet.'}</p>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Status</th>
+                  <th>Hostname</th>
+                  <th>Active Physical Interface</th>
+                  <th>Allowed CIDRs</th>
+                  <th>Last Heartbeat</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleAgents.map((a) => (
+                  <tr key={a.id}>
+                    <td>
+                      <Laptop size={15} /> {a.name}
+                    </td>
+                    <td>
+                      <span className={`status-pill ${a.status === 'online' ? 'online' : a.status === 'offline' ? 'offline' : 'unknown'}`}>{a.status}</span>
+                    </td>
+                    <td>{a.hostname ?? '-'}</td>
+                    <td>
+                      {a.active_interface
+                        ? `${a.active_interface.name} (${a.active_interface.ip}/${a.active_interface.prefix})`
+                        : '-'}
+                    </td>
+                    <td>{a.allowed_cidrs}</td>
+                    <td>
+                      {a.last_heartbeat_at
+                        ? new Date(a.last_heartbeat_at).toLocaleString()
+                        : 'Never'}
+                    </td>
+                    <td>
+                      <button type="button" disabled={rotatingId!==null} onClick={() => void handleRotateToken(a.id)}>
+                        <Shield size={14} /> Rotate token
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {selectedAgent && excludedInterfaces.length > 0 && (
+          <p className="muted">
+            Excluded virtual/VPN/WSL adapters on {selectedAgent.name}:{' '}
+            {excludedInterfaces.map((i) => `${i.name} (${i.ip})`).join(', ')}
+          </p>
+        )}
+      </section>
+
+      <div className="agents-form-grid">
         <form className="panel settings" onSubmit={handleStartJob}>
           <h2>
             <Play size={18} /> Launch Agent Scan
@@ -285,7 +374,7 @@ export function AgentsPage({
             Target Agent
             <select
               value={selectedAgentId}
-              onChange={(e) => setSelectedAgentId(e.target.value)}
+              onChange={(e) => {setSelectedAgentId(e.target.value);setInterfaceIp('');setAuthorized(false);}}
               required
             >
               <option value="">Select agent</option>
@@ -301,8 +390,8 @@ export function AgentsPage({
             <input
               required
               value={targetCidr}
-              onChange={(e) => setTargetCidr(e.target.value)}
-              placeholder="192.168.0.0/20"
+              onChange={(e) => {setTargetCidr(e.target.value);setAuthorized(false);}}
+              placeholder="192.0.2.0/24"
             />
           </label>
           <label>
@@ -317,7 +406,7 @@ export function AgentsPage({
           </label>
           <label>
             Physical Interface
-            <select value={interfaceIp} onChange={(e) => setInterfaceIp(e.target.value)}>
+            <select value={interfaceIp} onChange={(e) => {setInterfaceIp(e.target.value);setAuthorized(false);}}>
               <option value="">Automatic physical non-VPN interface</option>
               {physicalInterfaces.map((iface) => (
                 <option key={iface.ip} value={iface.ip}>
@@ -352,7 +441,7 @@ export function AgentsPage({
             />
             I am authorized to scan this configured network segment.
           </label>
-          <button type="submit" disabled={!selectedAgentId || !authorized || launchBusy}>
+          <button type="submit" disabled={!selectedAgentId || !targetCidr.trim() || !authorized || launchBusy || !dataAvailable}>
             {launchBusy ? 'Queueing...' : 'Start Agent Scan'}
           </button>
         </form>
@@ -367,7 +456,7 @@ export function AgentsPage({
               required
               value={agentName}
               onChange={(e) => setAgentName(e.target.value)}
-              placeholder="cosmos-windows-agent"
+              placeholder="lab-windows-agent"
             />
           </label>
           <label>
@@ -376,7 +465,7 @@ export function AgentsPage({
               required
               value={allowedCidrs}
               onChange={(e) => setAllowedCidrs(e.target.value)}
-              placeholder="192.168.0.0/20"
+              placeholder="192.0.2.0/24"
             />
           </label>
           <button type="submit" disabled={registerBusy}>
@@ -386,80 +475,9 @@ export function AgentsPage({
       </div>
 
       <section className="panel workspace-table">
-        <div className="panel-head">
-          <h2>Registered Agents ({agents.length})</h2>
-          <button
-            type="button"
-            onClick={() => {
-              setLocalRev((n) => n + 1);
-              onInventoryUpdated();
-            }}
-          >
-            <RefreshCw size={15} /> Refresh
-          </button>
-        </div>
-        {busy && agents.length === 0 ? (
-          <p role="status">Loading agents...</p>
-        ) : agents.length === 0 ? (
-          <p className="empty">No network agents registered yet.</p>
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Status</th>
-                  <th>Hostname</th>
-                  <th>Active Physical Interface</th>
-                  <th>Allowed CIDRs</th>
-                  <th>Last Heartbeat</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {agents.map((a) => (
-                  <tr key={a.id}>
-                    <td>
-                      <Laptop size={15} /> {a.name}
-                    </td>
-                    <td>
-                      <span className={a.status === 'online' ? 'green' : 'red'}>{a.status}</span>
-                    </td>
-                    <td>{a.hostname ?? '-'}</td>
-                    <td>
-                      {a.active_interface
-                        ? `${a.active_interface.name} (${a.active_interface.ip}/${a.active_interface.prefix})`
-                        : '-'}
-                    </td>
-                    <td>{a.allowed_cidrs}</td>
-                    <td>
-                      {a.last_heartbeat_at
-                        ? new Date(a.last_heartbeat_at).toLocaleString()
-                        : 'Never'}
-                    </td>
-                    <td>
-                      <button type="button" onClick={() => void handleRotateToken(a.id)}>
-                        <Shield size={14} /> Rotate token
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {selectedAgent && excludedInterfaces.length > 0 && (
-          <p className="muted">
-            Excluded virtual/VPN/WSL adapters on {selectedAgent.name}:{' '}
-            {excludedInterfaces.map((i) => `${i.name} (${i.ip})`).join(', ')}
-          </p>
-        )}
-      </section>
-
-      <section className="panel workspace-table">
-        <h2>Agent Scan Jobs ({jobs.length})</h2>
-        {jobs.length === 0 ? (
-          <p className="empty">No agent jobs queued yet.</p>
+        <div className="panel-head"><div><h2>Agent Scan Jobs ({visibleJobs.length})</h2><p>Recent recorded job executions</p></div><select aria-label="Filter agent jobs" value={jobFilter} onChange={event=>setJobFilter(event.target.value)}><option value="all">All jobs</option>{['queued','running','completed','failed','cancelled'].map(status=><option key={status} value={status}>{status}</option>)}</select></div>
+        {!dataAvailable && !busy ? <p className="empty">Job history unavailable.</p> : visibleJobs.length === 0 ? (
+          <p className="empty">{busy?'Loading jobs…':jobs.length?'No matching jobs.':'No agent jobs queued yet.'}</p>
         ) : (
           <div className="table-scroll">
             <table>
@@ -478,16 +496,16 @@ export function AgentsPage({
                 </tr>
               </thead>
               <tbody>
-                {jobs.map((j) => (
+                {visibleJobs.map((j) => (
                   <tr key={j.job_uid}>
                     <td>{j.target_cidr}</td>
                     <td>{j.job_type}</td>
-                    <td>{j.status}</td>
+                    <td><span className={`status-pill ${j.status==='completed'?'online':j.status==='failed'?'offline':'unknown'}`}>{j.status}</span></td>
                     <td>{j.attempt_count ?? 0}/{j.max_attempts ?? 3}</td>
                     <td>{j.execution_timeout ?? 45}s</td>
                     <td>{j.failure_reason ?? '-'}</td>
                     <td>
-                      {j.progress_done}/{j.progress_total} ({j.progress_percent}%)
+                      <div className="agent-job-progress">{Number.isFinite(j.progress_percent)?<><progress aria-label={`Progress of job ${j.id}`} max={100} value={Math.max(0,Math.min(100,j.progress_percent))}/><small>{j.progress_done}/{j.progress_total} ({j.progress_percent}%)</small></>:<small>Unavailable</small>}</div>
                     </td>
                     <td>{j.current_segment ?? '-'}</td>
                     <td>{j.result_summary?.online_devices ?? '-'}</td>

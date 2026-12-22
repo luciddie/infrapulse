@@ -40,6 +40,12 @@ export function UserManagementPanel({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [tick, setTick] = useState(0);
+  const [usersState, setUsersState] = useState<'loading'|'ready'|'error'>('loading');
+  const [auditState, setAuditState] = useState<'loading'|'ready'|'error'>('loading');
+  const [query, setQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [pendingUserId, setPendingUserId] = useState<number|null>(null);
 
   const isAdmin = !currentUser || currentUser.role === 'admin';
   const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
@@ -47,6 +53,7 @@ export function UserManagementPanel({
   useEffect(() => {
     if (!isAdmin) return;
     const c = new AbortController();
+    setUsersState('loading');setAuditState('loading');setForbidden(false);
     Promise.all([
       fetch('/api/users', { signal: c.signal, headers, cache: 'no-store' }),
       fetch('/api/users/audit?limit=20', { signal: c.signal, headers, cache: 'no-store' }),
@@ -59,11 +66,13 @@ export function UserManagementPanel({
         const uData = uRes.ok ? await uRes.json() : null;
         const aData = aRes.ok ? await aRes.json() : null;
         if (!c.signal.aborted) {
-          if (uData && Array.isArray(uData.users)) setUsers(uData.users);
-          if (aData && Array.isArray(aData.entries)) setAudit(aData.entries);
+          const usersOk = !!uData && Array.isArray(uData.users);
+          const auditOk = !!aData && Array.isArray(aData.entries);
+          setUsers(usersOk ? uData.users : []); setUsersState(usersOk ? 'ready' : 'error');
+          setAudit(auditOk ? aData.entries : []); setAuditState(auditOk ? 'ready' : 'error');
         }
       })
-      .catch(() => {});
+      .catch(() => { if (!c.signal.aborted) {setUsers([]);setAudit([]);setUsersState('error');setAuditState('error');} });
     return () => c.abort();
   }, [isAdmin, apiKey, revision, tick]);
 
@@ -99,36 +108,24 @@ export function UserManagementPanel({
     }
   }
 
-  async function updateRole(u: UserRow, nextRole: 'admin' | 'operator' | 'viewer') {
+  async function updateUser(u: UserRow, changes: {role?: UserRow['role']; is_active?: boolean}) {
+    if (pendingUserId !== null) return;
+    setPendingUserId(u.id);
     setMsg('');
-    const r = await fetch(`/api/users/${u.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify({ role: nextRole }),
-    });
-    if (!r.ok) {
-      const b = await r.json().catch(() => ({}));
-      setMsg(b.detail || `Role update failed (${r.status})`);
-      return;
-    }
-    setMsg(`Updated ${u.username} role to ${nextRole}.`);
-    setTick((n) => n + 1);
+    try {
+      const response = await fetch(`/api/users/${u.id}`, {method:'PATCH',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(changes)});
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || `User update failed (${response.status})`);
+      }
+      setMsg(`Updated ${u.username}${changes.role ? ` role to ${changes.role}` : changes.is_active ? ' status to active' : ' status to disabled'}.`);
+      setTick(n=>n+1);
+    } catch (error) {setMsg(error instanceof Error?error.message:'User update failed');}
+    finally {setPendingUserId(null);}
   }
 
-  async function toggleActive(u: UserRow) {
-    setMsg('');
-    const r = await fetch(`/api/users/${u.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify({ is_active: !u.is_active }),
-    });
-    if (!r.ok) {
-      const b = await r.json().catch(() => ({}));
-      setMsg(b.detail || `Status update failed (${r.status})`);
-      return;
-    }
-    setTick((n) => n + 1);
-  }
+  const visibleUsers = users.filter(u => `${u.username} ${u.display_name}`.toLowerCase().includes(query.trim().toLowerCase()) && (roleFilter==='all'||u.role===roleFilter) && (statusFilter==='all'||u.is_active===(statusFilter==='active')));
+  const userStats = [{key:'all',label:'Local users',count:users.length},{key:'active',label:'Active',count:users.filter(u=>u.is_active).length},{key:'disabled',label:'Disabled',count:users.filter(u=>!u.is_active).length}];
 
   if (!isAdmin || forbidden) {
     return (
@@ -145,7 +142,7 @@ export function UserManagementPanel({
   }
 
   return (
-    <section className="panel workspace-table" style={{ gridColumn: '1 / -1' }} aria-label="User & Role Management">
+    <section className="panel workspace-table user-management" aria-label="User & Role Management">
       <div className="panel-head">
         <div>
           <h2>
@@ -156,7 +153,8 @@ export function UserManagementPanel({
         </div>
       </div>
 
-      <form onSubmit={createUser} className="monitoring-fields-grid" style={{ marginTop: 14 }}>
+      <div className="admin-kpi-grid user-kpis" aria-label="User summary">{userStats.map(stat=><button type="button" className={`admin-kpi ${statusFilter===stat.key?'active':''}`} aria-pressed={statusFilter===stat.key} key={stat.key} onClick={()=>setStatusFilter(stat.key)}><small>{stat.label}</small><strong>{usersState==='ready'?stat.count:'—'}</strong></button>)}</div>
+      <details className="admin-create" open><summary>Create a local user</summary><form onSubmit={createUser} className="monitoring-fields-grid intelligence-filter-grid">
         <label>
           Username
           <input required minLength={3} placeholder="netops" value={username} onChange={(e) => setUsername(e.target.value)} />
@@ -182,10 +180,11 @@ export function UserManagementPanel({
             <UserPlus size={15} /> Create user
           </button>
         </div>
-      </form>
+      </form></details>
 
       {msg && <p role="status" className="muted" style={{ marginTop: 10 }}>{msg}</p>}
 
+      <div className="admin-list-filters"><label>Search users<input aria-label="Search users" placeholder="Name or username…" value={query} onChange={event=>setQuery(event.target.value)}/></label><label>Role<select aria-label="Filter user role" value={roleFilter} onChange={event=>setRoleFilter(event.target.value)}><option value="all">All roles</option><option value="admin">Administrator</option><option value="operator">Operator</option><option value="viewer">Viewer</option></select></label><label>Status<select aria-label="Filter user status" value={statusFilter} onChange={event=>setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="disabled">Disabled</option></select></label></div>
       <div className="table-scroll" style={{ marginTop: 14 }}>
         <table>
           <thead>
@@ -198,12 +197,12 @@ export function UserManagementPanel({
             </tr>
           </thead>
           <tbody>
-            {users.length === 0 ? (
+            {visibleUsers.length === 0 ? (
               <tr>
-                <td colSpan={5}>No local users created yet.</td>
+                <td colSpan={5}>{usersState==='loading'?'Loading users…':usersState==='error'?'User list unavailable.':users.length?'No matching users.':'No local users created yet.'}</td>
               </tr>
             ) : (
-              users.map((u) => (
+              visibleUsers.map((u) => (
                 <tr key={u.id}>
                   <td>@{u.username}</td>
                   <td>{u.display_name}</td>
@@ -211,16 +210,17 @@ export function UserManagementPanel({
                     <select
                       aria-label={`Role for ${u.username}`}
                       value={u.role}
-                      onChange={(e) => void updateRole(u, e.target.value as 'admin' | 'operator' | 'viewer')}
+                      disabled={pendingUserId !== null}
+                      onChange={(e) => void updateUser(u, { role: e.target.value as UserRow['role'] })}
                     >
                       <option value="admin">admin</option>
                       <option value="operator">operator</option>
                       <option value="viewer">viewer</option>
                     </select>
                   </td>
-                  <td>{u.is_active ? 'Active' : 'Disabled'}</td>
+                  <td><span className={`status-pill ${u.is_active ? 'online' : 'unknown'}`}>{u.is_active ? 'Active' : 'Disabled'}</span></td>
                   <td>
-                    <button type="button" onClick={() => void toggleActive(u)}>
+                    <button type="button" disabled={pendingUserId !== null} onClick={() => void updateUser(u,{is_active:!u.is_active})}>
                       {u.is_active ? 'Disable' : 'Enable'}
                     </button>
                   </td>
@@ -231,10 +231,11 @@ export function UserManagementPanel({
         </table>
       </div>
 
-      {audit.length > 0 && (
+      {(audit.length > 0 || auditState !== 'ready') && (
         <div style={{ marginTop: 16 }}>
           <h3 style={{ fontSize: 14, marginBottom: 8 }}>Recent Authentication &amp; RBAC Audit</h3>
-          <div className="table-scroll">
+          {auditState !== 'ready' && <p role="status" className="muted">{auditState==='loading'?'Loading audit events…':'Audit history unavailable.'}</p>}
+          {audit.length>0&&<div className="table-scroll">
             <table>
               <thead>
                 <tr>
@@ -255,7 +256,7 @@ export function UserManagementPanel({
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
         </div>
       )}
     </section>

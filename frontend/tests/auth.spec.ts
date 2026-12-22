@@ -164,6 +164,10 @@ test('initial admin setup, session persistence, page preservation, and account s
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByRole('heading', { name: 'Account & Security' })).toBeVisible();
   await expect(page.getByText('Current session')).toBeVisible();
+  await expect(page.getByLabel('Current password')).toBeHidden();
+  await page.getByText('Change password', { exact: true }).click();
+  await expect(page.getByLabel('Current password')).toBeVisible();
+  await page.getByText('Change password', { exact: true }).click();
 
   // Simulate session expiration and verify redirect to Login + page preservation after re-login
   sessionExpired = true;

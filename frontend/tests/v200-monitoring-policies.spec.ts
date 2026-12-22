@@ -152,9 +152,18 @@ test('v2.0.0 monitoring policies, data freshness, and agent job lifecycle column
   await expect(page.getByText('No matching monitoring jobs recorded.')).toBeVisible();
   await page.getByLabel('Filter monitoring jobs').selectOption('failed');
   await expect(page.getByText('max_attempts_exceeded')).toBeVisible();
-
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Network Agents' }).click();
   await expect(page.getByText('3/3')).toBeVisible();
   await expect(page.getByText('45s')).toBeVisible();
   await expect(page.getByText('max_attempts_exceeded')).toBeVisible();
+  await page.getByLabel('Filter agent jobs').selectOption('running');
+  await expect(page.getByText('No matching jobs.')).toBeVisible();
+  await page.getByLabel('Filter agent jobs').selectOption('failed');
+  await expect(page.getByText('max_attempts_exceeded')).toBeVisible();
+  await page.getByLabel('Target IPv4 CIDR').fill('192.0.2.0/24');
+  await page.getByRole('checkbox', {name:'I am authorized to scan this configured network segment.'}).check();
+  await expect(page.getByRole('button',{name:'Start Agent Scan'})).toBeEnabled();
+  await page.getByLabel('Target IPv4 CIDR').fill('198.51.100.0/24');
+  await expect(page.getByRole('button',{name:'Start Agent Scan'})).toBeDisabled();
+
 });

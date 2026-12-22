@@ -53,4 +53,11 @@ test('v2.2.0 RBAC User Management panel creates users, changes roles, and render
   await expect(page.getByText('User account created.')).toBeVisible();
   await expect(page.getByText('@viewer1')).toBeVisible();
   await expect(page.getByText('rbac_user_created')).toBeVisible();
+  await page.getByLabel('Filter user role').selectOption('viewer');
+  await expect(page.getByText('@viewer1')).toBeVisible();
+  await page.getByLabel('Search users').fill('nonexistent');
+  await expect(page.getByText('No matching users.')).toBeVisible();
+  await page.getByLabel('Search users').fill('');
+  await page.getByLabel('Filter user status').selectOption('disabled');
+  await expect(page.getByText('No matching users.')).toBeVisible();
 });
