@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import insert
 
+from app.config import settings
 from app.database import SessionLocal
 from app.main import app
 from app.models.auth import User
@@ -25,7 +26,7 @@ from app.services.rca_engine import analyze_root_causes
 client = TestClient(app)
 
 
-def test_v230_full_cross_subsystem_integration_and_site_isolation(clean_database):
+def test_v230_full_cross_subsystem_integration_and_site_isolation(clean_database, monkeypatch):
     now = datetime.now(timezone.utc)
     future = now + timedelta(hours=2)
     with SessionLocal() as db:
@@ -112,6 +113,7 @@ def test_v230_full_cross_subsystem_integration_and_site_isolation(clean_database
         db.commit()
         s1_id, s2_id = s1.id, s2.id
 
+    monkeypatch.setattr(settings, "api_auth_enabled", True)
     c = TestClient(app)
     c.cookies.set("infrapulse_session", raw_token)
     assert c.get(f"/api/rca/analysis?site_id={s1_id}").status_code == 200
