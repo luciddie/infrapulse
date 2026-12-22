@@ -1,4 +1,4 @@
-*{box-sizing:border-box} :root{--bg-canvas:#09090b;--bg-surface:#141417;--bg-elevated:#1c1c20;--border-subtle:#ffffff12;--text-primary:#f5f5f7;--text-muted:#a1a1aa;--accent-online:#8dd47e;--accent-offline:#f58a8a;--accent-warn:#f5c97e;--radius-card:20px;--radius-ctrl:11px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text-primary);background:var(--bg-canvas);color-scheme:dark;font-synthesis:none;scrollbar-color:#3f3f46 #09090b;scrollbar-width:thin}
+*{box-sizing:border-box} :root{--bg-canvas:#09090b;--bg-surface:#141417;--bg-elevated:#1c1c20;--border-subtle:#ffffff12;--text-primary:#f5f5f7;--text-muted:#a1a1aa;--accent-online:#8dd47e;--accent-offline:#f58a8a;--accent-warn:#f5c97e;--radius-card:20px;--radius-ctrl:11px;--space-xs:8px;--space-sm:12px;--space-md:16px;--space-lg:20px;--space-xl:24px;--control-h:40px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text-primary);background:var(--bg-canvas);color-scheme:dark;font-synthesis:none;scrollbar-color:#3f3f46 #09090b;scrollbar-width:thin}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track{background:#09090b}
 ::-webkit-scrollbar-thumb{background:#3f3f46;border-radius:999px;border:2px solid #09090b}
@@ -184,3 +184,19 @@ main>section.inspector{background:#141417;backdrop-filter:blur(12px)}
 @media(max-width:768px){.inspector-backdrop{display:block}}
 @media(max-width:960px){.dashboard-widget-grid{grid-template-columns:1fr}.widget-span-2{grid-column:auto}}
 .csv-column-list{white-space:normal;overflow-wrap:anywhere;word-break:normal}
+/* === v2.2.0 Comprehensive Layout & Rhythm Unification === */
+.workspace-stack{display:grid;gap:var(--space-lg);min-width:0}
+.workspace-stack>.hero{padding-bottom:8px}
+.workspace-stack>.workspace-table,.workspace-stack>.notice,.workspace-stack>.inventory-tools{margin-top:0;margin-bottom:0}
+.discovery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:var(--space-lg);align-items:start;min-width:0}
+.discovery-grid>.settings,.hotel-import-panel.settings{max-width:none;width:100%;margin:0}
+.settings label{display:block;margin-top:12px}
+.settings select{display:block;margin:9px 0 0;width:100%}
+.settings textarea{width:100%;min-width:0;box-sizing:border-box;background:#09090b;border:1px solid #ffffff22;padding:12px;border-radius:10px;color:inherit;font:inherit;margin-top:8px;resize:vertical}
+.settings button[type="submit"]{margin-top:14px}
+.panel-head{flex-wrap:wrap;gap:12px 16px}
+.panel-head>div{min-width:0}
+.panel-head .actions{margin-top:0;flex-wrap:wrap;justify-content:flex-end}
+.panel-head .actions button{flex:0 0 auto;flex-direction:row;padding:9px 13px;white-space:normal;text-align:center;min-height:36px}
+.metric{min-width:0}
+@media(max-width:1100px){.metrics{grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr))}}
