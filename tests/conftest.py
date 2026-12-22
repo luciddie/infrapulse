@@ -34,7 +34,7 @@ def clean_database():
             "service_checks, services, incident_history, incidents, "
             "scan_results, health_checks, scans, "
             "notification_delivery_history, notification_outbox, notification_rules, notification_channels, "
-            "infrastructure_changes, devices, user_site_scopes, sites RESTART IDENTITY"
+            "infrastructure_changes, config_snapshots_v2, devices, user_site_scopes, sites RESTART IDENTITY"
         ))
 
     yield

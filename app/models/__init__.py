@@ -45,3 +45,4 @@ from app.models.notification_engine import (
     NotificationOutbox,
     NotificationRule,
 )
+from app.models.config_v2 import ConfigSnapshotV2

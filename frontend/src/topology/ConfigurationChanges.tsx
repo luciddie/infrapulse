@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {ConfigV2Panel} from './ConfigV2Panel';
 
 const statuses=['baseline','changed','unchanged','incompatible','error'] as const;
 type Status=typeof statuses[number];
@@ -46,6 +47,7 @@ export function ConfigurationChanges({apiKey,revision}:{apiKey:string;revision:n
  },[apiKey,revision,uid,status,offset,retry]);
  return <section>
   <div className="hero"><span className="eyebrow">INFRASTRUCTURE / CONFIGURATION HISTORY</span><h1>Configuration Changes</h1><p>Observed changes between authenticated snapshots. Metadata only; not a full configuration audit.</p></div>
+  <ConfigV2Panel apiKey={apiKey} revision={revision}/>
   <form className="panel inventory-tools" onSubmit={e=>{e.preventDefault();filter()}}>
    <label>Device UUID<input aria-label="Filter change device UUID" value={draft} maxLength={36} onChange={e=>setDraft(e.target.value)} placeholder="All devices"/></label>
    <button type="submit">Apply device filter</button><button type="button" onClick={()=>{setDraft('');setUid('');setOffset(0);setValidation('');setExpanded(null)}}>Clear device filter</button>

@@ -34,6 +34,7 @@ from app.api.changes import router as changes_router
 from app.api.notifications import router as notifications_router
 from app.api.integrations_sdk import router as integrations_sdk_router
 from app.api.rca import router as rca_router
+from app.api.config_v2 import router as config_v2_router
 from contextlib import asynccontextmanager
 from app.api.service_incidents import router as service_incidents_router
 from app.api.metrics import router as metrics_router
@@ -135,6 +136,7 @@ app.include_router(changes_router, dependencies=[Depends(require_api_key)])
 app.include_router(notifications_router, dependencies=[Depends(require_api_key)])
 app.include_router(integrations_sdk_router, dependencies=[Depends(require_api_key)])
 app.include_router(rca_router, dependencies=[Depends(require_api_key)])
+app.include_router(config_v2_router, dependencies=[Depends(require_api_key)])
 app.include_router(agent_runtime_router)
 app.include_router(service_incidents_router, dependencies=[Depends(require_api_key)])
 app.include_router(metrics_router)
