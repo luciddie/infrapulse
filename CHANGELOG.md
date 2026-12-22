@@ -11,6 +11,7 @@
 - **Quality & UX refinement**: unified Obsidian components, responsive navigation and tables, device filters and tabbed inspector with explicit loading/error states, and Connection Map controls.
 - **Scheduled reports**: automatic report and integration execution, CSV formula-injection protection, Cyrillic PDF support, and downloadable CSV/PDF archives for newly completed report runs (migrations `l9a0b1c2d3e4` and `m0b1c2d3e4f5`). Existing runs without saved artifacts remain visible and unavailable for download.
 - **Integration isolation**: mock observations stay in collection history, mock connections cannot delegate collection to live agents, and live collection rechecks the configured network policy at execution time.
+- **Obsidian workspace refinement**: searchable responsive navigation, separate device selection and inspection, facet-consistent export, reworked dashboard and connection map controls, monitoring queues and incident workflows, measured latency and loss charts, report builder and collector management, account/session and agent administration. Missing measurements retain explicit unavailable states. Network agent scan targets require explicit input and authorization is reset when the target changes.
 
 ## 2.1.0 - Monitoring & Operations
 

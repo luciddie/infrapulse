@@ -150,6 +150,9 @@ test('v1.9.0 hotel pages render real API structures cleanly', async ({ page }) =
 
   await page.getByRole('button', { name: 'Hotel Rooms' }).click();
   await expect(page.getByText('Room 305 (Main)')).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.getByRole('button', { name: 'Televisions' }).click();
   await expect(page.getByText('Probable TV')).toBeVisible();

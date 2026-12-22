@@ -183,3 +183,4 @@ main>section.inspector{background:#141417;backdrop-filter:blur(12px)}
 .account-security-grid .panel button[type="submit"],.account-security-grid .panel button[type="button"]{flex-direction:row;padding:10px 14px}
 @media(max-width:768px){.inspector-backdrop{display:block}}
 @media(max-width:960px){.dashboard-widget-grid{grid-template-columns:1fr}.widget-span-2{grid-column:auto}}
+.csv-column-list{white-space:normal;overflow-wrap:anywhere;word-break:normal}

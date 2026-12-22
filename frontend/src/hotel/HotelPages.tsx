@@ -161,13 +161,13 @@ export function HotelRoomsPage({
           <Upload size={18} /> Import Room Equipment Registry (CSV)
         </h2>
         <p>
-          Columns: <code>hotel,building,section,floor,room_number,zone,role,mac_address,switch_ip,switch_port,notes</code>
+          Columns: <code className="csv-column-list">hotel,building,section,floor,room_number,zone,role,mac_address,switch_ip,switch_port,notes</code>
         </p>
         <textarea
           rows={4}
           value={csvText}
           onChange={(e) => setCsvText(e.target.value)}
-          placeholder="Site-1,Main,A,3,305,Guest Room,tv,AA:BB:CC:DD:EE:02,192.168.4.90,Gi1/0/6,Room TV"
+          placeholder="Site-1,Main,A,3,305,Guest Room,tv,02:00:00:00:00:02,192.0.2.90,Gi1/0/6,Room TV"
         />
         <button type="submit" disabled={!csvText.trim()}>
           Import CSV Registry

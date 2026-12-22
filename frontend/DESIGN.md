@@ -13,3 +13,10 @@ Current sections: Overview, Devices, Discovery, Monitoring, Incidents, History a
 - Keep the sidebar brand, section search, and connection/account footer visible while the route list scrolls. A compact desktop rail retains accessible route names. The mobile navigation is a full-screen drawer with labeled controls and a return-focus target.
 - Keep the inventory filter panel separate from transfer actions. Collapse the filters on narrow screens while leaving the card/table switch available. Export uses the same search and facet filters as the inventory.
 - Device selection and inspection use separate keyboard-accessible controls. Cards show the reported device type and textual status alongside the icon/color, and selected cards or rows have a visible selection treatment.
+
+## Operational and administrative workspaces
+
+- Place actionable monitoring, incidents and agent inventory above configuration forms. Group controls by task, label active filters and preserve a visible focus treatment.
+- Use measured chart values, units and time ranges. Show missing measurements separately from measured zero, and distinguish logical map links from confirmed evidence.
+- Keep report previews aligned with the current filter and date range. Show collection, audit and session loading/error states explicitly.
+- Use responsive grids and independently scrollable data tables. Long technical values and CSV column descriptions must wrap within panels.
