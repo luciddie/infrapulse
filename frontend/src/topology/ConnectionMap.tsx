@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent, WheelEvent } from 'react';
+import './topology.css';
 
 export type MapDevice = {
   id: number;
@@ -426,7 +427,8 @@ export function ConnectionMap({
 
   return (
     <div ref={wrapRef} className="conn-map-wrap">
-      <div className="topology-controls conn-map-toolbar">
+      <div className="conn-map-toolbar">
+        <div className="conn-map-filters" role="group" aria-label="Map filters">
         <input
           type="search"
           aria-label="Filter connection map"
@@ -453,9 +455,11 @@ export function ConnectionMap({
           <option value="confirmed">Confirmed L2 / Collector Links</option>
           <option value="logical">Logical Subnet &amp; Role Map</option>
         </select>
-        <button type="button" onClick={() => setZoom((z) => Math.max(0.35, z / 1.2))}>−</button>
-        <span>{Math.round(zoom * 100)}%</span>
-        <button type="button" onClick={() => setZoom((z) => Math.min(2.5, z * 1.2))}>+</button>
+        </div>
+        <div className="conn-map-actions" role="group" aria-label="Map viewport controls">
+        <button type="button" className="map-zoom-button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.35, z / 1.2))}>−</button>
+        <output aria-label="Map zoom">{Math.round(zoom * 100)}%</output>
+        <button type="button" className="map-zoom-button" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2.5, z * 1.2))}>+</button>
         <button
           type="button"
           onClick={() => {
@@ -497,13 +501,14 @@ export function ConnectionMap({
         >
           Reset
         </button>
+        </div>
       </div>
 
-      <p className="muted conn-map-subtitle">
+      <div className="conn-map-summary"><span className={`map-evidence-badge ${usingConfirmed ? 'confirmed' : 'logical'}`}>{usingConfirmed ? 'Confirmed links' : 'Logical view'}</span><p className="muted conn-map-subtitle">
         {usingConfirmed
           ? `Confirmed L2 / collector links (${edges.length} of ${totalMatchingPool} links shown, ${totalMatched} nodes)`
           : `Logical subnet & role map (showing ${totalMatched} of ${totalMatchingPool} matching devices — filter by subnet or search; run L2/MikroTik collectors for physical port links)`}
-      </p>
+      </p></div>
 
       {nodes.length === 0 ? (
         <p className="empty">No matching devices or links for this filter.</p>
@@ -611,7 +616,8 @@ export function ConnectionMap({
                   role="button"
                   tabIndex={0}
                   transform={`translate(${node.x} ${node.y})`}
-                  aria-label={`${node.title} ${node.subtitle}`}
+                  aria-label={`${node.title} ${node.subtitle} ${node.meta}`}
+                  aria-pressed={isSelected}
                   onPointerDown={(e) => onNodePointerDown(e, node.key)}
                   onClick={() => {
                     if (nodeDragRef.current?.moved) return;
@@ -654,6 +660,8 @@ export function ConnectionMap({
       <div className="topology-legend">
         <span><i style={{ background: '#4ade80' }} />Router / Switch / Server</span>
         <span><i style={{ background: '#60a5fa' }} />AP / Phone / TV / Endpoint</span>
+        <span><i className="map-link-confirmed" />Confirmed link</span>
+        <span><i className="map-link-inferred" />Inferred link</span>
         <span><i style={{ background: '#f59e0b' }} />Stale link</span>
         <span><i style={{ background: '#f87171' }} />Offline</span>
       </div>

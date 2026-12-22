@@ -51,3 +51,24 @@
 .port-legend{display:flex;gap:12px;font-size:12px}
 .port-legend span:first-child{color:#8dd47e}
 .port-legend span:last-child{color:#a5b4fc}
+
+/* Connection map controls and evidence legend */
+.conn-map-wrap{min-width:0;gap:12px}
+.conn-map-toolbar{display:grid;gap:8px;padding:0;min-width:0}
+.conn-map-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;min-width:0}
+.conn-map-toolbar input[type="search"],.conn-map-toolbar select{width:100%;min-width:0;min-height:35px;margin:0;font-size:12px;padding:8px 10px}
+.conn-map-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border:1px solid #ffffff0f;border-radius:10px;padding:5px;background:#09090b70}
+.conn-map-actions button{padding:7px 10px;font-size:12px;min-height:32px}
+.conn-map-actions output{min-width:46px;text-align:center;color:#cbd5e1;font-size:12px;font-variant-numeric:tabular-nums}
+.conn-map-actions .map-zoom-button{min-width:34px;font-size:16px;line-height:1}
+.conn-map-summary{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.conn-map-summary .conn-map-subtitle{flex:1 1 200px;line-height:1.5}
+.map-evidence-badge{align-self:flex-start;border-radius:7px;border:1px solid #ffffff20;background:#ffffff08;padding:4px 8px;font-size:11px;font-weight:600;white-space:nowrap;color:#cbd5e1}
+.map-evidence-badge.confirmed{border-color:#8dd47e40;color:#8dd47e;background:#8dd47e10}
+.conn-map-wrap .topology-svg{border:1px solid #ffffff14;border-radius:12px;background-color:#0c0c0f}
+.conn-map-wrap .topology-legend{padding:3px 0;gap:10px 14px}
+.map-link-confirmed{background:#4ade80}.map-link-inferred{background:repeating-linear-gradient(90deg,#94a3b8 0 4px,transparent 4px 7px)}
+.conn-map-wrap:fullscreen{background:#101012;padding:20px;overflow:auto;align-content:start}
+.conn-map-wrap:fullscreen .topology-svg{height:calc(100dvh - 220px)}
+@media(min-width:1200px){.topology-workspace .conn-map-filters{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:650px){.conn-map-filters{grid-template-columns:1fr 1fr}.conn-map-filters input{grid-column:1 / -1}.conn-map-filters select:last-child{grid-column:1 / -1}.conn-map-compact{height:320px}.conn-map-actions button{min-height:36px}}

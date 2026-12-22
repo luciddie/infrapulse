@@ -4,6 +4,7 @@ test('v2.2.0 Advanced Dashboard customizes, moves, adds, removes, and persists w
   let savedWidgets = [
     { id: 'w-sla-incidents', type: 'sla_incidents', title: 'SLA & Incident KPIs', size: 'md' },
     { id: 'w-agents-integrations', type: 'agents_integrations', title: 'Agents & Integrations', size: 'md' },
+    { id: 'w-performance', type: 'performance_latency', title: 'Latency', size: 'lg' },
   ];
   let customized = false;
 
@@ -51,7 +52,7 @@ test('v2.2.0 Advanced Dashboard customizes, moves, adds, removes, and persists w
           sla_incidents: { avg_uptime_pct: 99.99, sla_met_count: 1, sla_breached_count: 0, avg_mttr_seconds: 60, open_incidents: 0, critical_open: 0, acknowledged_open: 0, resolved_24h: 1 },
           infrastructure_health: { total: 1, online: 1, offline: 0, unknown: 0, insufficient_data_count: 0, stale_count: 0 },
           agents_integrations: { total_agents: 1, online_agents: 1, offline_agents: 0, queued_jobs: 0, running_jobs: 0, failed_jobs: 0, total_integrations: 1, healthy_integrations: 1, error_integrations: 0 },
-          performance_latency: { total_samples: 0, points: [] },
+          performance_latency: { total_samples: 1, points: [{ hour_start: '2026-12-21T11:00:00Z', sample_count: 0, avg_latency_ms: null, packet_loss_pct: null }, { hour_start: '2026-12-21T12:00:00Z', sample_count: 1, avg_latency_ms: 0, packet_loss_pct: 0 }] },
         },
       });
     }
@@ -62,6 +63,14 @@ test('v2.2.0 Advanced Dashboard customizes, moves, adds, removes, and persists w
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Operations & Analytics' })).toBeVisible();
   await expect(page.getByText('99.99%')).toBeVisible();
+  await expect(page.locator('.perf-bar-col.missing')).toHaveCount(1);
+  await expect(page.locator('.perf-bar-col.missing .perf-bar')).toHaveCount(0);
+  await expect(page.getByText(/peak 0.0 ms/)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Customize dashboard' }).click();
+  await page.getByRole('button', { name: 'Remove Latency' }).click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { name: 'Latency', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Customize dashboard' }).click();
   await page.getByRole('button', { name: 'Infrastructure Health' }).click();
