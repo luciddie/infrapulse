@@ -20,3 +20,5 @@ Current sections: Overview, Devices, Discovery, Monitoring, Incidents, History a
 - Use measured chart values, units and time ranges. Show missing measurements separately from measured zero, and distinguish logical map links from confirmed evidence.
 - Keep report previews aligned with the current filter and date range. Show collection, audit and session loading/error states explicitly.
 - Use responsive grids and independently scrollable data tables. Long technical values and CSV column descriptions must wrap within panels.
+
+For release-candidate visual checks, exercise all navigation destinations at desktop (1920×1080, 1440×900, 1280×720), tablet (768×1024) and mobile (390×844, 360×800) sizes using fictional inventory and explicit unavailable API responses. Keep actual hardware collection verification separate.
