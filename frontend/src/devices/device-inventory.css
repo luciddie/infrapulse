@@ -31,7 +31,7 @@
 .device-tile .device-card-title strong, .device-tile .device-card-meta small { overflow-wrap: anywhere; }
 .device-tile .device-card-title { align-self: start; }
 .device-tile .device-card-meta { display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 4px 10px; }
-.device-tile .device-card-meta small + small::before { content: '·'; margin-right: 7px; color: #71717a; }
+.device-tile .device-card-meta small + small::before { content: '·'; margin-right: 7px; color: #9ca3af; }
 .device-tile.selected .device { border-color: #a4b9e86b; background: linear-gradient(145deg, #a4b9e815, #17171a 70%); }
 .device-select { position: absolute; top: 14px; right: 12px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; }
 .device-select:hover { background: #ffffff0b; }

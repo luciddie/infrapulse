@@ -58,7 +58,7 @@ export function TopologyPage({apiKey,revision,devices=[]}:{apiKey:string;revisio
   function reset(){setQuery('');setProtocol('all');setStatus('all');setSelection(null);}
   return <section>
     <div className="hero"><span className="eyebrow">INFRASTRUCTURE / TOPOLOGY</span><h1>Topology</h1><p>Recorded network evidence and interactive SprutHub-style connection map.</p></div>
-    <div className="actions" style={{marginBottom:'12px'}}>
+    <div className="operator-tabs topology-tabs">
       <button type="button" className={viewMode==='evidence'?'active':''} onClick={()=>setViewMode('evidence')}>Evidence Graph</button>
       <button type="button" className={viewMode==='map'?'active':''} onClick={()=>setViewMode('map')}>Connection Map (Mesh View)</button>
     </div>
