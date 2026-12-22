@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0-rc.2 - Pre-Release Stabilization & Version Alignment
+
+- **Version Alignment**: aligned `AGENT_VERSION` in `agent/windows_agent.py` with backend, frontend, and Helm chart (`2.3.0-rc.2`).
+- **Pre-Release Stabilization**: verified official attested GHCR `v2.3.0-rc.1` deployment, 5-Site / 10,000-device / 10M `health_checks` synthetic environment with overlapping IPs, 10/25/50-user load (`0` errors), Multi-Site RBAC & search isolation, Notification Engine multi-worker `SKIP LOCKED` & restart recovery, Config Management v2 multi-format secret redaction, `v2.2.0-rc.8 -> v2.3.0-rc.1` upgrade & DR (`RTO = 10.86s`), and live browser audit across 6 viewports & 80–200% zoom.
+
 ## 2.3.0-rc.1 - Multi-Site, Change Stream, Notification Engine, SDK v2, RCA, Advanced Topology & Config v2
 
 - **Phase 1A — Multi-Site Architecture** (`app/models/site.py`, `app/api/sites.py`, `frontend/src/sites/SitesPage.tsx`, migration `o2d3e4f5a6b7`): `Site` and `UserSiteScope` models, site-scoped RBAC, per-site device identity supporting identical IP addresses across sites, and Sites Overview + Site Switcher UI.
