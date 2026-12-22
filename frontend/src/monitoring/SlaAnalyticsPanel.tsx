@@ -92,7 +92,7 @@ function fmtDuration(seconds: number | null): string {
 }
 
 export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revision: number }) {
-  const [windowPreset, setWindowPreset] = useState<'24h' | '7d' | '30d' | 'custom'>('24h');
+  const [windowPreset, setWindowPreset] = useState<'24h' | '7d' | '30d' | '90d' | 'custom'>('24h');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [slaTarget, setSlaTarget] = useState<number>(99.9);
@@ -218,11 +218,12 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
           <select
             aria-label="SLA time window"
             value={windowPreset}
-            onChange={(e) => setWindowPreset(e.target.value as '24h' | '7d' | '30d' | 'custom')}
+            onChange={(e) => setWindowPreset(e.target.value as '24h' | '7d' | '30d' | '90d' | 'custom')}
           >
             <option value="24h">Last 24 hours</option>
             <option value="7d">Last 7 days</option>
             <option value="30d">Last 30 days</option>
+            <option value="90d">Last 90 days</option>
             <option value="custom">Custom range</option>
           </select>
         </label>
