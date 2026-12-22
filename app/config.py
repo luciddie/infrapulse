@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     db_port: int = Field(default=5432, ge=1, le=65535)
     db_name: str = "infrapulse"
     db_user: str = "infrapulse"
+    db_pool_size: int = Field(default=15, ge=1, le=100)
+    db_max_overflow: int = Field(default=25, ge=0, le=200)
+    db_pool_timeout: int = Field(default=10, ge=1, le=60)
 
     api_auth_enabled: bool = False
     api_key: SecretStr | None = None
