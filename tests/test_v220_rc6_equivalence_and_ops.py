@@ -85,6 +85,8 @@ def test_timeseries_sql_bucketing_handles_gaps_and_boundaries():
 
 
 def test_reports_90d_preview_and_retention_cleanup(monkeypatch):
+    from pydantic import SecretStr
+
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         dev = Device(ip_address="192.0.2.214", hostname="ret-node", status="online", last_seen=now)
@@ -111,6 +113,7 @@ def test_reports_90d_preview_and_retention_cleanup(monkeypatch):
         datasets=(DatasetPolicy(dataset="health_checks", retention_days=30, keep_latest=100),),
     )
     monkeypatch.setattr(settings, "api_auth_enabled", True)
+    monkeypatch.setattr(settings, "api_key", SecretStr("retention-test-key"))
     monkeypatch.setattr(settings.retention_policy_json, "_secret_value", policy.model_dump_json())
 
     prev = preview("health_checks", policy=policy)
@@ -126,6 +129,9 @@ def test_reports_90d_preview_and_retention_cleanup(monkeypatch):
         assert remaining == 100
 
     with TestClient(app) as client:
-        r = client.get("/api/reports/preview?report_type=sla&window=90d&limit=20", headers=_headers())
+        r = client.get(
+            "/api/reports/preview?report_type=sla&window=90d&limit=20",
+            headers={"X-API-Key": "retention-test-key"},
+        )
         assert r.status_code == 200
         assert r.json()["window"] == "90d"
