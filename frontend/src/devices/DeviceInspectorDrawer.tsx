@@ -82,6 +82,7 @@ export function DeviceInspectorDrawer({
   const [bundle, setBundle] = useState<DetailsBundle | null>(null);
   const [bundleStatus, setBundleStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [copiedUid, setCopiedUid] = useState(false);
+  const [deviceChanges, setDeviceChanges] = useState<Array<{ id: number; event_type: string; severity: string; summary: string; created_at: string | null }>>([]);
 
   useEffect(() => {
     setTab('overview');
@@ -109,6 +110,22 @@ export function DeviceInspectorDrawer({
     return () => c.abort();
   }, [device.id, apiKey, revision]);
 
+  useEffect(() => {
+    if (tab !== 'history') return;
+    const c = new AbortController();
+    fetch(`/api/devices/${device.id}/changes?limit=20`, {
+      signal: c.signal,
+      headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : { changes: [] }))
+      .then((d: { changes?: Array<{ id: number; event_type: string; severity: string; summary: string; created_at: string | null }> }) => {
+        if (!c.signal.aborted) setDeviceChanges(d.changes ?? []);
+      })
+      .catch(() => {});
+    return () => c.abort();
+  }, [tab, device.id, apiKey, revision]);
+
   async function copyUid() {
     if (!device.device_uid) return;
     try {
@@ -119,6 +136,22 @@ export function DeviceInspectorDrawer({
       // ignore clipboard errors
     }
   }
+
+  useEffect(() => {
+    if (tab !== 'history') return;
+    const c = new AbortController();
+    fetch(`/api/devices/${device.id}/changes?limit=20`, {
+      signal: c.signal,
+      headers: apiKey ? { 'X-API-Key': apiKey } : {},
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : { changes: [] }))
+      .then((d: { changes?: Array<{ id: number; event_type: string; severity: string; summary: string; created_at: string | null }> }) => {
+        if (!c.signal.aborted) setDeviceChanges(d.changes ?? []);
+      })
+      .catch(() => {});
+    return () => c.abort();
+  }, [tab, device.id, apiKey, revision]);
 
   return (
     <>
@@ -259,6 +292,20 @@ export function DeviceInspectorDrawer({
 
         {tab === 'history' && (
           <div style={{ display: 'grid', gap: 12 }}>
+            <div className="device-audit">
+              <h3>Device Change Timeline ({deviceChanges.length})</h3>
+              {deviceChanges.length === 0 ? (
+                <p className="muted">No unified infrastructure changes recorded for this device.</p>
+              ) : (
+                deviceChanges.map((ch) => (
+                  <article className="audit-entry" key={ch.id}>
+                    <strong>{ch.event_type}</strong>
+                    <small>{fmtDate(ch.created_at)} · {ch.severity}</small>
+                    <p>{ch.summary}</p>
+                  </article>
+                ))
+              )}
+            </div>
             {renderAuditHistory()}
             {renderNetworkHistory()}
           </div>

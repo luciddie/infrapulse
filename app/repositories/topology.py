@@ -78,6 +78,14 @@ def upsert_neighbor(
     _aware(expires_at)
     if expires_at < observed_at:
         raise ValueError("Neighbor expiration precedes observation")
+    existed = db.scalar(
+        select(NeighborObservation.id).where(
+            NeighborObservation.local_interface_id == local_interface_id,
+            NeighborObservation.protocol == protocol,
+            NeighborObservation.remote_chassis_id == remote_chassis_id,
+            NeighborObservation.remote_port_id == remote_port_id,
+        ).limit(1)
+    )
     stmt = insert(NeighborObservation).values(
         local_interface_id=local_interface_id, protocol=protocol,
         remote_chassis_id=remote_chassis_id, remote_port_id=remote_port_id,
@@ -99,16 +107,37 @@ def upsert_neighbor(
         where=NeighborObservation.last_seen < excluded.last_seen,
     ).returning(NeighborObservation)
     row = db.scalars(stmt, execution_options={"populate_existing": True}).one_or_none()
-    if row is not None:
-        return row
-    return db.scalars(
-        select(NeighborObservation).where(
-            NeighborObservation.local_interface_id == local_interface_id,
-            NeighborObservation.protocol == protocol,
-            NeighborObservation.remote_chassis_id == remote_chassis_id,
-            NeighborObservation.remote_port_id == remote_port_id,
-        ).execution_options(populate_existing=True)
-    ).one()
+    if row is None:
+        row = db.scalars(
+            select(NeighborObservation).where(
+                NeighborObservation.local_interface_id == local_interface_id,
+                NeighborObservation.protocol == protocol,
+                NeighborObservation.remote_chassis_id == remote_chassis_id,
+                NeighborObservation.remote_port_id == remote_port_id,
+            ).execution_options(populate_existing=True)
+        ).one()
+    if existed is None:
+        from app.services.change_stream import record_infrastructure_change
+        iface = db.get(NetworkInterface, local_interface_id)
+        dev_id = iface.device_id if iface is not None else None
+        port_label = iface.name if iface is not None else f"iface #{local_interface_id}"
+        target_label = remote_system_name or remote_management_address or remote_chassis_id
+        record_infrastructure_change(
+            db,
+            device_id=dev_id,
+            category="topology_link",
+            event_type="LINK_APPEARED",
+            severity="info",
+            source=protocol,
+            summary=f"Link appeared on {port_label} -> {target_label} ({remote_port_id})",
+            details={
+                "local_port": port_label,
+                "remote_chassis_id": remote_chassis_id,
+                "remote_port_id": remote_port_id,
+                "remote_system_name": remote_system_name,
+            },
+        )
+    return row
 
 
 def record_collection(

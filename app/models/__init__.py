@@ -38,3 +38,4 @@ from app.models.integration_sdk import IntegrationConnection, IntegrationCollect
 from app.models.dashboard import DashboardLayout
 from app.models.report_schedule import ReportSchedule, ReportRun
 from app.models.site import Site, UserSiteScope
+from app.models.infrastructure_change import InfrastructureChange
