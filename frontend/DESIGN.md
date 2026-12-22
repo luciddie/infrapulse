@@ -21,4 +21,11 @@ Current sections: Overview, Devices, Discovery, Monitoring, Incidents, History a
 - Keep report previews aligned with the current filter and date range. Show collection, audit and session loading/error states explicitly.
 - Use responsive grids and independently scrollable data tables. Long technical values and CSV column descriptions must wrap within panels.
 
-For release-candidate visual checks, exercise all navigation destinations at desktop (1920×1080, 1440×900, 1280×720), tablet (768×1024) and mobile (390×844, 360×800) sizes using fictional inventory and explicit unavailable API responses. Keep actual hardware collection verification separate.
+## Design tokens and layout primitives (v2.2.0-rc.8)
+
+- **CSS tokens (`:root` in `frontend/src/style.css`)**: `--bg-canvas: #09090b`, `--bg-surface: #141417`, `--bg-elevated: #1c1c20`, `--border-subtle: #ffffff12`, `--text-primary: #f5f5f7`, `--text-muted: #a1a1aa`, `--accent-online: #8dd47e`, `--accent-offline: #f58a8a`, `--accent-warn: #f5c97e`, `--radius-card: 20px`, `--radius-ctrl: 11px`, `--space-xs: 8px`, `--space-sm: 12px`, `--space-md: 16px`, `--space-lg: 20px`, `--space-xl: 24px`, `--control-h: 40px`.
+- **Contrast & legibility**: secondary chart/meta markers use `#9ca3af` and disabled interactive controls keep `opacity: .56`.
+- **Workspace composition**: `.workspace-stack` enforces uniform `20px` vertical spacing without touching panels; `.hero` uses compact `22px 0 16px` padding; `.discovery-grid` places `Network discovery` (`1.35fr`) beside `Network profiles` (`0.85fr`) on desktop and collapses to `1fr` below `1000px`; `.hotel-import-panel` spans full container width.
+- **Controls & tabs**: `.panel-head .actions` wraps cleanly with `flex: 0 0 auto` horizontal buttons (no clipped header actions); `.operator-tabs` provides a unified pill-tab switcher for `Monitoring` and `Topology`; `.diagnostic-device-bar` aligns device selection in a single horizontal bar; `.operator-kpi` tiles align left consistently with `.integration-kpi` and `.admin-kpi`; `.overview-grid .conn-map-filters` uses `auto-fit` so `Group subnets` stays compact.
+
+For release-candidate visual checks, exercise all 27 navigation destinations at desktop (1920×1080, 1440×900, 1280×720), tablet (768×1024) and mobile (390×844, 360×800) sizes, plus browser zoom levels (80%, 100%, 125%, 150%, 200%), using fictional inventory and explicit unavailable API responses. Keep actual hardware collection verification separate.
