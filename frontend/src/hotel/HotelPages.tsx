@@ -123,7 +123,7 @@ export function HotelRoomsPage({
   }
 
   return (
-    <section>
+    <section className="workspace-stack">
       <div className="hero">
         <span className="eyebrow">SITE / HOTEL ROOM MAPPING</span>
         <h1>Hotel Rooms</h1>
@@ -156,7 +156,7 @@ export function HotelRoomsPage({
         </button>
       </div>
 
-      <form className="panel settings" onSubmit={importCsv}>
+      <form className="panel settings hotel-import-panel" onSubmit={importCsv}>
         <h2>
           <Upload size={18} /> Import Room Equipment Registry (CSV)
         </h2>
@@ -335,7 +335,7 @@ export function CategoryFleetPage({
             : Server;
 
   return (
-    <section>
+    <section className="workspace-stack">
       <div className="hero">
         <span className="eyebrow">INFRASTRUCTURE / FLEET INVENTORY</span>
         <h1>{title}</h1>
@@ -570,7 +570,7 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
   }
 
   return (
-    <section>
+    <section className="workspace-stack">
       <div className="hero">
         <span className="eyebrow">INFRASTRUCTURE / INTEGRATIONS &amp; NOTIFICATIONS</span>
         <h1>Integrations</h1>
