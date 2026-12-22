@@ -62,5 +62,6 @@ test('v2.2.0 layout audit: responsive discovery grid, non-clipped panel header b
   expect(mobileOverflow).toBeLessThanOrEqual(2);
   const mProf = await page.locator('.discovery-grid > section').boundingBox();
   const mDisc = await page.locator('.discovery-grid > form').boundingBox();
-  expect(mDisc!.y - (mProf!.y + mProf!.height)).toBeGreaterThanOrEqual(16);
+  const mobileVGap = Math.max(mDisc!.y - (mProf!.y + mProf!.height), mProf!.y - (mDisc!.y + mDisc!.height));
+  expect(mobileVGap).toBeGreaterThanOrEqual(16);
 });

@@ -71,4 +71,7 @@
 .conn-map-wrap:fullscreen{background:#101012;padding:20px;overflow:auto;align-content:start}
 .conn-map-wrap:fullscreen .topology-svg{height:calc(100dvh - 220px)}
 @media(min-width:1200px){.topology-workspace .conn-map-filters{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.overview-grid .conn-map-filters{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+.overview-grid .conn-map-filters button{justify-self:start;min-height:35px;padding:7px 14px;width:auto}
+.topology-filters>button{min-height:38px;padding:8px 14px}
 @media(max-width:650px){.conn-map-filters{grid-template-columns:1fr 1fr}.conn-map-filters input{grid-column:1 / -1}.conn-map-filters select:last-child{grid-column:1 / -1}.conn-map-compact{height:320px}.conn-map-actions button{min-height:36px}}

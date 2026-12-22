@@ -6,7 +6,7 @@
 .monitoring-policies .panel-head .actions{margin-top:0;gap:6px;flex-wrap:wrap}
 .monitoring-policies .panel-head .actions button,.monitoring-policies .table-actions button{flex-direction:row;padding:8px 11px;font-size:12px}
 .operator-kpi-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
-.operator-kpi{display:grid;justify-items:start;gap:7px;min-width:0;padding:13px 15px;background:#09090b80;border:1px solid #ffffff14;border-radius:12px;text-align:left}
+.operator-kpi{display:grid;justify-content:start;justify-items:start;gap:7px;min-width:0;padding:13px 15px;background:#09090b80;border:1px solid #ffffff14;border-radius:12px;text-align:left}
 .operator-kpi small{text-transform:capitalize;font-size:12px}.operator-kpi strong{font-size:25px;font-variant-numeric:tabular-nums}.operator-kpi.selected{border-color:#a4b9e8;background:#a4b9e815}
 .monitoring-policies .freshness-filter-btn{min-width:0;min-height:76px;text-align:left;overflow-wrap:anywhere;align-content:center}
 .monitoring-policies .freshness-filter-btn.active{border-color:#a4b9e8;background:#a4b9e815}
