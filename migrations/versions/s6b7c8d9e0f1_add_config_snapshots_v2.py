@@ -31,8 +31,8 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["site_id"], ["sites.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_config_v2_device_id", "config_snapshots_v2", ["device_id"])
-    op.create_index("ix_config_v2_site_id", "config_snapshots_v2", ["site_id"])
+    op.create_index("ix_config_snapshots_v2_device_id", "config_snapshots_v2", ["device_id"])
+    op.create_index("ix_config_snapshots_v2_site_id", "config_snapshots_v2", ["site_id"])
     op.create_index("ix_config_v2_device_ver", "config_snapshots_v2", ["device_id", "version_number"])
     op.create_index("ix_config_v2_site_sha", "config_snapshots_v2", ["site_id", "sha256"])
 
@@ -40,6 +40,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_config_v2_site_sha", table_name="config_snapshots_v2")
     op.drop_index("ix_config_v2_device_ver", table_name="config_snapshots_v2")
-    op.drop_index("ix_config_v2_site_id", table_name="config_snapshots_v2")
-    op.drop_index("ix_config_v2_device_id", table_name="config_snapshots_v2")
+    op.drop_index("ix_config_snapshots_v2_site_id", table_name="config_snapshots_v2")
+    op.drop_index("ix_config_snapshots_v2_device_id", table_name="config_snapshots_v2")
     op.drop_table("config_snapshots_v2")
