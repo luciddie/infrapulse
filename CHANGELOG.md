@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0-rc.3 - Performance Optimization & Soak Readiness
+
+- **RCA & Advanced Topology Optimization** (`app/services/rca_engine.py`, `app/services/advanced_topology.py`): replaced full ORM `Device`/`NetworkInterface` hydration with lightweight column projections, eliminated large `IN (dev_ids)` lists via `JOIN Device` + site filters, passed `now` through `build_layered_topology` to reuse cached RCA evaluations, and added bounded Site/RBAC-isolated TTL caching with single-flight protection against cache-miss stampedes.
+- **SLA Analytics Caching** (`app/services/sla_analytics.py`): added bounded 5-second TTL cache with single-flight protection for preset window queries (`24h`/`7d`/`30d`/`90d`) to prevent repeated full `health_checks` aggregations under concurrent load.
+- **Scale Verification**: improved 50-user load throughput on 5 Sites / 10,000 devices / 10M `health_checks` from `13.04 RPS, p95=5690.58ms` to `136.05 RPS, p95=607.49ms, p99=869.59ms` with `0` errors.
+
 ## 2.3.0-rc.2 - Pre-Release Stabilization & Version Alignment
 
 - **Version Alignment**: aligned `AGENT_VERSION` in `agent/windows_agent.py` with backend, frontend, and Helm chart (`2.3.0-rc.2`).

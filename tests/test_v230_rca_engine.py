@@ -205,3 +205,40 @@ def test_rca_api_and_notification_rule_integration(clean_database):
     with SessionLocal() as db:
         outbox_rows = db.query(NotificationOutbox).all()
         assert len(outbox_rows) >= 1
+
+
+def test_rca_and_topology_cache_site_rbac_isolation(clean_database, monkeypatch):
+    """TTL cache in RCA and Advanced Topology must isolate site_id and allowed_site_ids keys."""
+    from app.services import advanced_topology, rca_engine
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    rca_engine._RCA_CACHE.clear()
+    advanced_topology._TOPOLOGY_CACHE.clear()
+
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        s1 = Site(code=f"cs1-{uuid4().hex[:6]}", name="Cache Site A")
+        s2 = Site(code=f"cs2-{uuid4().hex[:6]}", name="Cache Site B")
+        db.add_all([s1, s2])
+        db.flush()
+        d1 = _mk_device(db, site_id=s1.id, ip="10.31.0.1", hostname="cache-a-sw", category="switch", status="offline")
+        d2 = _mk_device(db, site_id=s2.id, ip="10.32.0.1", hostname="cache-b-sw", category="switch", status="offline")
+        db.add_all([
+            Incident(device_id=d1.id, status="open", severity="critical", reason="Down A", started_at=now),
+            Incident(device_id=d2.id, status="open", severity="critical", reason="Down B", started_at=now),
+        ])
+        db.commit()
+        s1_id, s2_id = s1.id, s2.id
+
+        r1 = rca_engine.analyze_root_causes(db, allowed_site_ids={s1_id})
+        r2 = rca_engine.analyze_root_causes(db, allowed_site_ids={s2_id})
+        assert [g["site_id"] for g in r1["groups"]] == [s1_id]
+        assert [g["site_id"] for g in r2["groups"]] == [s2_id]
+
+        t1 = advanced_topology.build_layered_topology(db, allowed_site_ids={s1_id}, group_by="none")
+        t2 = advanced_topology.build_layered_topology(db, allowed_site_ids={s2_id}, group_by="none")
+        assert {n["site_id"] for n in t1["nodes"] if n.get("kind") == "device"} == {s1_id}
+        assert {n["site_id"] for n in t2["nodes"] if n.get("kind") == "device"} == {s2_id}
+
+    rca_engine._RCA_CACHE.clear()
+    advanced_topology._TOPOLOGY_CACHE.clear()
