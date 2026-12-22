@@ -97,7 +97,12 @@ def test_site_scoped_rbac_isolation_across_api_and_export(monkeypatch):
 
     # Admin assigns operator_a exclusively to Site A
     c_admin = TestClient(app)
-    r_login = c_admin.post("/api/auth/login", json={"username": "msadmin", "password": "AdminPass123!"})
+    csrf_pre_admin = c_admin.get("/api/auth/status").json()["csrf_token"]
+    r_login = c_admin.post(
+        "/api/auth/login",
+        json={"username": "msadmin", "password": "AdminPass123!"},
+        headers={"X-CSRF-Token": csrf_pre_admin},
+    )
     assert r_login.status_code == 200
     csrf_admin = r_login.json()["csrf_token"]
     r_scope = c_admin.put(
@@ -115,7 +120,12 @@ def test_site_scoped_rbac_isolation_across_api_and_export(monkeypatch):
 
     # Operator A logs in and must see ONLY Site A across devices, export, incidents, SLA, reports, scan
     c_op = TestClient(app)
-    r_op = c_op.post("/api/auth/login", json={"username": "operator_a", "password": "OperAPass123!"})
+    csrf_pre_op = c_op.get("/api/auth/status").json()["csrf_token"]
+    r_op = c_op.post(
+        "/api/auth/login",
+        json={"username": "operator_a", "password": "OperAPass123!"},
+        headers={"X-CSRF-Token": csrf_pre_op},
+    )
     assert r_op.status_code == 200
     csrf_op = r_op.json()["csrf_token"]
 
