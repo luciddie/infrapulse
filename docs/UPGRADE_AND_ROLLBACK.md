@@ -1,4 +1,33 @@
-# Upgrade & Rollback Guide (v1.8.0 -> v1.9.0)
+# Upgrade & Rollback Guide
+
+## v2.1.0 -> v2.2.0
+
+### Upgrade
+
+1. Back up the PostgreSQL database before upgrading and verify the backup checksum/restore on an isolated database:
+   ```powershell
+   docker compose exec -T postgres pg_dump -U infrapulse -d <db_name> -Fc -f /tmp/pre_v220.dump
+   ```
+2. Pin the verified `v2.2.0` immutable GHCR digests (`infrapulse` and `infrapulse-frontend`) in `compose.yml`.
+3. Deploy the updated stack:
+   ```powershell
+   docker compose up -d --wait
+   ```
+   The `migrate` service runs `alembic upgrade head` (`g4b5c6d7e8f9` -> `h5c6d7e8f9a0` -> `i6d7e8f9a0b1` -> `j7e8f9a0b1c2` -> `k8f9a0b1c2d3` -> `l9a0b1c2d3e4` -> `m0b1c2d3e4f5`).
+4. Verify `/ready` returns `connected` and `alembic current` reports `m0b1c2d3e4f5 (head)`.
+
+### Rollback
+
+1. Stop `app` and `frontend` (`docker compose stop app frontend`).
+2. Either restore the pre-upgrade dump into a clean database, or downgrade the schema if preserving pre-existing `v2.1.0` tables:
+   ```powershell
+   docker compose exec -T app alembic downgrade g4b5c6d7e8f9
+   ```
+3. Revert `compose.yml` to the pinned `v2.1.0` image digests and run `docker compose up -d --wait`.
+
+---
+
+## v1.8.0 -> v1.9.0
 
 ## Upgrade
 

@@ -72,4 +72,7 @@ test('v2.2.0 Network Diagnostics renders topology correlations, dependencies, an
   await expect(page.getByText('Likely downstream impact of upstream outage (core-sw)')).toBeVisible();
   await expect(page.getByText('Confidence: high')).toBeVisible();
   await expect(page.getByText('DEVICE OFFLINE')).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
