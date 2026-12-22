@@ -58,6 +58,20 @@ def record_infrastructure_change(
         details=details or {},
     )
     db.add(row)
+    try:
+        from app.services.notification_engine import evaluate_rules_for_event
+        evaluate_rules_for_event(
+            db,
+            site_id=site_id,
+            device_id=device_id,
+            event_type=event_type,
+            severity=severity,
+            title=summary[:200],
+            message=f"{event_type} ({source}): {summary}",
+            payload=details or {},
+        )
+    except Exception:
+        pass
     return row
 
 
