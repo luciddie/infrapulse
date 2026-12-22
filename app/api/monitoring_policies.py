@@ -1,7 +1,7 @@
 """Monitoring policies CRUD, pause/resume, manual trigger, and freshness API."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.monitoring_policy import MonitoringPolicy
 from app.models.network_agent import NetworkAgent
+from app.security import ensure_site_access, get_allowed_site_ids
 from app.services import monitoring_scheduler as sched
 
 router = APIRouter(prefix="/api/monitoring-policies", tags=["Monitoring Policies"])
@@ -22,6 +23,7 @@ class MonitoringPolicyCreate(BaseModel):
     interval_seconds: int = Field(default=60, ge=15, le=86400)
     priority: int = Field(default=10, ge=1, le=100)
     agent_id: int
+    site_id: int | None = None
     device_group_id: int | None = None
     device_ids: list[int] = Field(default_factory=list, max_length=500)
     max_concurrent_jobs: int = Field(default=4, ge=1, le=64)
@@ -34,6 +36,7 @@ class MonitoringPolicyUpdate(BaseModel):
     interval_seconds: int | None = Field(default=None, ge=15, le=86400)
     priority: int | None = Field(default=None, ge=1, le=100)
     agent_id: int | None = None
+    site_id: int | None = None
     device_group_id: int | None = None
     device_ids: list[int] | None = Field(default=None, max_length=500)
     max_concurrent_jobs: int | None = Field(default=None, ge=1, le=64)
@@ -49,6 +52,7 @@ def _serialize_policy(p: MonitoringPolicy) -> dict:
         "interval_seconds": p.interval_seconds,
         "priority": p.priority,
         "agent_id": p.agent_id,
+        "site_id": p.site_id,
         "device_group_id": p.device_group_id,
         "device_ids": p.device_ids_json or [],
         "max_concurrent_jobs": p.max_concurrent_jobs,
@@ -61,15 +65,31 @@ def _serialize_policy(p: MonitoringPolicy) -> dict:
 
 
 @router.get("")
-def list_policies(db: Session = Depends(get_db)):
-    rows = list(db.scalars(select(MonitoringPolicy).order_by(MonitoringPolicy.priority.asc(), MonitoringPolicy.id.asc())))
+def list_policies(
+    request: Request,
+    site_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    stmt = select(MonitoringPolicy).order_by(MonitoringPolicy.priority.asc(), MonitoringPolicy.id.asc())
+    if site_id is not None:
+        stmt = stmt.where(MonitoringPolicy.site_id == site_id)
+    if allowed is not None:
+        stmt = stmt.where(MonitoringPolicy.site_id.in_(allowed))
+    rows = list(db.scalars(stmt))
     return {"policies": [_serialize_policy(p) for p in rows]}
 
 
 @router.post("", status_code=201)
-def create_policy(payload: MonitoringPolicyCreate, db: Session = Depends(get_db)):
-    if db.get(NetworkAgent, payload.agent_id) is None:
+def create_policy(payload: MonitoringPolicyCreate, request: Request, db: Session = Depends(get_db)):
+    agent = db.get(NetworkAgent, payload.agent_id)
+    if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
+    effective_site_id = payload.site_id if payload.site_id is not None else agent.site_id
+    if effective_site_id is not None:
+        ensure_site_access(request, db, effective_site_id)
     now = datetime.now(timezone.utc)
     policy = MonitoringPolicy(
         name=payload.name.strip(),
@@ -78,6 +98,7 @@ def create_policy(payload: MonitoringPolicyCreate, db: Session = Depends(get_db)
         interval_seconds=payload.interval_seconds,
         priority=payload.priority,
         agent_id=payload.agent_id,
+        site_id=effective_site_id,
         device_group_id=payload.device_group_id,
         device_ids_json=payload.device_ids,
         max_concurrent_jobs=payload.max_concurrent_jobs,

@@ -112,6 +112,12 @@
 .workspace-topbar .search { min-width: 0; padding: 10px 13px; }
 .workspace-topbar .search svg, .workspace-topbar > button { flex-shrink: 0; }
 .workspace-topbar .avatar { border-radius: 12px; }
+.workspace-topbar .site-switcher { margin: 0; min-height: 38px; padding: 7px 10px; font-size: 12px; max-width: 190px; flex-shrink: 0; background: #141417; border: 1px solid #ffffff1a; border-radius: 10px; color: inherit; }
+.sites-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
+.site-card { display: grid; gap: 12px; align-content: start; padding: 18px; }
+.site-card.selected { border-color: #8dd47e66; background: linear-gradient(145deg, #8dd47e10, #151517 70%); }
+.site-card h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+@media (max-width: 650px) { .workspace-topbar .site-switcher { max-width: 120px; font-size: 11px; padding: 6px 8px; } }
 .shell > main .hero { padding-block: 28px 20px; }
 .shell > main .hero h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -1.2px; }
 

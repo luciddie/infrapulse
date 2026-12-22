@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import String, Integer, DateTime, Text, Uuid, func
+from sqlalchemy import ForeignKey, String, Integer, DateTime, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -18,6 +18,12 @@ class ScanRecord(Base):
 
     network: Mapped[str] = mapped_column(
         String(50)
+    )
+
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     status: Mapped[str] = mapped_column(

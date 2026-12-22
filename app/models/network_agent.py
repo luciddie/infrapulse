@@ -38,6 +38,9 @@ class NetworkAgent(Base):
     agent_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="offline")
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     allowed_cidrs: Mapped[str] = mapped_column(
         String(512), nullable=False, default="192.168.0.0/20"
     )

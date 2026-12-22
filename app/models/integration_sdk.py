@@ -30,6 +30,9 @@ class IntegrationConnection(Base):
     name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
     vendor: Mapped[str] = mapped_column(String(32), nullable=False)
     host: Mapped[str] = mapped_column(String(120), nullable=False)
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     protocol: Mapped[str] = mapped_column(String(32), nullable=False, default="readonly")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

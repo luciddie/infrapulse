@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Activity, ChevronDown, ChevronRight, CircleAlert, Clock, Database,
+  Activity, Building2, ChevronDown, ChevronRight, CircleAlert, Clock, Database,
   LayoutDashboard, Laptop, LogOut, Network, PanelLeftClose, PanelLeftOpen,
   Radar, Search, Server, Settings, Shield, User, X,
 } from 'lucide-react';
 import type { AuthUser } from '../auth/api';
 
 const navigationGroups = [
-  { title: 'Core', items: [{ label: 'Overview', Icon: LayoutDashboard }, { label: 'Operations', Icon: Activity }, { label: 'Topology', Icon: Network }, { label: 'Devices', Icon: Server }, { label: 'Assets', Icon: Server }] },
+  { title: 'Core', items: [{ label: 'Overview', Icon: LayoutDashboard }, { label: 'Sites', Icon: Building2 }, { label: 'Operations', Icon: Activity }, { label: 'Topology', Icon: Network }, { label: 'Devices', Icon: Server }, { label: 'Assets', Icon: Server }] },
   { title: 'Discovery & Agents', items: [{ label: 'Discovery', Icon: Radar }, { label: 'Network Agents', Icon: Laptop }, { label: 'Integrations', Icon: Network }] },
   { title: 'Monitoring & Health', items: [{ label: 'Monitoring', Icon: Activity }, { label: 'Diagnostics', Icon: Radar }, { label: 'Incidents', Icon: CircleAlert }, { label: 'Port Incidents', Icon: Shield }, { label: 'Conflicts', Icon: CircleAlert }, { label: 'Events', Icon: Activity }] },
   { title: 'Network & Config', items: [{ label: 'VLAN Intelligence', Icon: Network }, { label: 'Configuration Backups', Icon: Server }, { label: 'Configuration Changes', Icon: Clock }, { label: 'Maintenance', Icon: Clock }, { label: 'Storage Management', Icon: Database }, { label: 'History', Icon: Clock }] },

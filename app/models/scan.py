@@ -24,6 +24,8 @@ class ScanRequest(BaseModel):
 
     allow_large_scan: bool = False
 
+    site_id: int | None = None
+
     @field_validator("interface_ip")
     @classmethod
     def validate_interface_ip(cls, value):

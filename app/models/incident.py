@@ -37,6 +37,12 @@ class Incident(Base):
         index=True,
     )
 
+    site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sites.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     status: Mapped[str] = mapped_column(
         String(20),
         default="open",

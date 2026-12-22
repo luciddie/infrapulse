@@ -15,11 +15,13 @@ from app.repositories.devices import (
 def create_scan(
     db: Session,
     scan_id: UUID,
-    network: str
+    network: str,
+    site_id: int | None = None,
 ) -> ScanRecord:
     scan = ScanRecord(
         id=scan_id,
         network=network,
+        site_id=site_id,
         status="pending"
     )
 
@@ -61,12 +63,13 @@ def complete_scan(
     online_count = 0
 
     for data in results:
+        payload = {**data, "site_id": scan.site_id} if scan.site_id is not None and "site_id" not in data else data
         if data["status"] == "online":
-            device = upsert_device(db, data)
+            device = upsert_device(db, payload)
             online_count += 1
         else:
             device = get_device_by_ip(
-                db, data["ip"]
+                db, data["ip"], site_id=scan.site_id
             )
 
         result = ScanResult(

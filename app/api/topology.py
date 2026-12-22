@@ -2,12 +2,13 @@
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.device import Device
+from app.security import ensure_site_access, get_allowed_site_ids
 from app.models.interface_sample import InterfaceSample
 from app.services.traffic_rates import TrafficRates, calculate_rates
 from app.services.port_events import detect_transition, flap_count, port_events
@@ -122,20 +123,32 @@ def topology(
 
 
 @router.get("/topology/graph")
+@router.get("/topology")
 def topology_graph(
+    request: Request,
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     include_stale: bool = True,
+    site_id: int | None = Query(default=None, ge=1),
     db: Session = Depends(get_db),
 ):
     """Project before pagination so reciprocal evidence spans page boundaries."""
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
     now = datetime.now(timezone.utc)
     conditions = [] if include_stale else [NeighborObservation.expires_at > now]
-    rows = db.execute(
+    stmt = (
         select(NeighborObservation, NetworkInterface)
         .join(NetworkInterface, NetworkInterface.id == NeighborObservation.local_interface_id)
-        .where(*conditions).order_by(NeighborObservation.id)
-        .limit(10001)
+        .join(Device, Device.id == NetworkInterface.device_id)
+    )
+    if site_id is not None:
+        conditions.append(Device.site_id == site_id)
+    if allowed is not None:
+        conditions.append(Device.site_id.in_(allowed))
+    rows = db.execute(
+        stmt.where(*conditions).order_by(NeighborObservation.id).limit(10001)
     ).all()
     if len(rows) > 10000:
         raise HTTPException(status_code=413, detail="Topology evidence exceeds graph projection limit")

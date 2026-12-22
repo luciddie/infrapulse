@@ -32,6 +32,7 @@ const MonitoringPoliciesPanel=lazy(()=>import('./monitoring/MonitoringPoliciesPa
 const SlaAnalyticsPanel=lazy(()=>import('./monitoring/SlaAnalyticsPanel').then(m=>({default:m.SlaAnalyticsPanel})));
 const ReportsCenter=lazy(()=>import('./reports/ReportsCenter').then(m=>({default:m.ReportsCenter})));
 const IncidentCenter=lazy(()=>import('./incidents/IncidentCenter').then(m=>({default:m.IncidentCenter})));
+const SitesPage=lazy(()=>import('./sites/SitesPage').then(m=>({default:m.SitesPage})));
 const DeviceInspectorDrawer=lazy(()=>import('./devices/DeviceInspectorDrawer').then(m=>({default:m.DeviceInspectorDrawer})));
 
 type Metadata={site:string|null;display_name:string|null;category:string|null;location:string|null;floor:string|null;zone:string|null;asset_tag:string|null;notes:string|null};
@@ -58,6 +59,8 @@ function App(){
  const [page,setPage]=useState<Page>(readSavedPage);
  const [authChecking,setAuthChecking]=useState(true);
  const [authRevision,setAuthRevision]=useState(0);
+ const [activeSiteId,setActiveSiteId]=useState<number|null>(null);
+ const [sitesList,setSitesList]=useState<Array<{id:number;name:string;code:string}>>([]);
  const [backendUnavailable,setBackendUnavailable]=useState(false);
  const [apiAuthEnabled,setApiAuthEnabled]=useState(false);
  const [needsSetup,setNeedsSetup]=useState(false);
@@ -170,16 +173,23 @@ function App(){
   if(submitting||scanId||uncertain)return;
   setSubmitting(true);setScanError('');
   try{
-   const response=await fetch('/api/scan',{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',...(key?{'X-API-Key':key}:{})},body:JSON.stringify({network:network.trim(),resolve_dns:resolveDns,workers,allow_large_scan:false,...(interfaceIp?{interface_ip:interfaceIp}:{})})});
+   const response=await fetch('/api/scan',{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',...(key?{'X-API-Key':key}:{})},body:JSON.stringify({network:network.trim(),resolve_dns:resolveDns,workers,allow_large_scan:false,...(interfaceIp?{interface_ip:interfaceIp}:{}),...(activeSiteId!==null?{site_id:activeSiteId}:{})})});
    if(!response.ok){if(response.status>=500){setUncertain(true);throw Error('Scan outcome unknown. Check History before trying again.');}throw Error('Scan rejected ('+response.status+'). Check History for any active scan.');}
    const x=await response.json();if(typeof x.scan_id!=='string'||!x.scan_id){setUncertain(true);throw Error('Scan outcome unknown. Check History before trying again.');}setScanId(x.scan_id);
   }catch(e){if(e instanceof Error&&e.message.startsWith('Scan ')){setScanError(e.message);}else{setUncertain(true);setScanError('Scan outcome unknown. Check History before trying again.');}}finally{setSubmitting(false)}
  }
+ useEffect(()=>{if(!canFetchApp){setSitesList([]);return;}const c=new AbortController();
+ request<{sites:Array<{id:number;name:string;code:string}>}>('/api/sites',key,c.signal)
+  .then(res=>{if(!c.signal.aborted&&Array.isArray(res?.sites))setSitesList(res.sites);})
+  .catch(()=>{});
+ return()=>c.abort();},[key,revision,canFetchApp]);
  useEffect(()=>{if(!canFetchApp){setLoading(false);return;}const c=new AbortController();setLoading(true);setError('');setData(null);
- Promise.all([request<Inventory>('/api/devices?limit=500&sort=last_seen&direction=desc',key,c.signal),request<{status:string}>('/ready',key,c.signal),request<Summary>('/api/devices/summary',key,c.signal).catch(()=>null)])
+ const siteQ=activeSiteId!==null?`&site_id=${activeSiteId}`:'';
+ const sumQ=activeSiteId!==null?`?site_id=${activeSiteId}`:'';
+ Promise.all([request<Inventory>('/api/devices?limit=500&sort=last_seen&direction=desc'+siteQ,key,c.signal),request<{status:string}>('/ready',key,c.signal),request<Summary>('/api/devices/summary'+sumQ,key,c.signal).catch(()=>null)])
  .then(([inventory,ready,summary])=>{if(!c.signal.aborted)setData({inventory,ready:ready.status==='ready',summary});})
  .catch(e=>{if(!c.signal.aborted)setError(String(e.message));})
- .finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,revision,canFetchApp]);
+ .finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,revision,canFetchApp,activeSiteId]);
  useEffect(()=>{
   if(page!=='Overview'||!canFetchApp)return;
   const c=new AbortController();
@@ -210,6 +220,7 @@ function App(){
   if(vendorFilter!=='all')params.set('vendor',vendorFilter);
   if(categoryFilter!=='all')params.set('category',categoryFilter);
   if(siteFilter!=='all')params.set('site',siteFilter);
+  if(activeSiteId!==null)params.set('site_id',String(activeSiteId));
   const timer=setTimeout(()=>{
    request<Inventory>('/api/devices?'+params,key,c.signal).then(result=>{
     if(c.signal.aborted)return;
@@ -219,7 +230,7 @@ function App(){
    }).catch(e=>{if(!c.signal.aborted)setInventoryError(e.message)}).finally(()=>{if(!c.signal.aborted)setInventoryBusy(false)});
   },200);
   return()=>{clearTimeout(timer);c.abort()};
- },[page,query,statusFilter,vendorFilter,categoryFilter,siteFilter,sortBy,pageSize,inventoryPage,key,revision]);
+ },[page,query,statusFilter,vendorFilter,categoryFilter,siteFilter,activeSiteId,sortBy,pageSize,inventoryPage,key,revision]);
  const visibleDevices=inventory?.devices??[];
  const filteredTotal=inventory?.total??0;
  const pageCount=Math.max(1,Math.ceil(filteredTotal/pageSize));
@@ -238,7 +249,7 @@ function App(){
   return <AuthGate needsSetup={needsSetup} setupRequiresToken={setupRequiresToken} notice={authNotice} onAuthenticated={res=>{setNeedsSetup(false);setSetupRequiresToken(false);setAuthUser(res.user);setSessionExpiresAt(res.session_expires_at);setSessionRememberMe(res.remember_me);setAuthNotice('');setRevision(n=>n+1);}}/>;
  }
  return <div className={compactSidebar?'shell compact':'shell'}><WorkspaceSidebar page={page} compact={compactSidebar} mobileOpen={mobileNavOpen} user={authUser} connected={Boolean(data?.ready)} loading={loading} siteName={siteInfo?.site_name||'Infrastructure workspace'} onNavigate={open} onToggleCompact={()=>setCompactSidebar(v=>!v)} onCloseMobile={closeMobileNavigation} onLogout={()=>void handleLogout()}/>
- <main inert={mobileNavOpen}><header className="workspace-topbar"><button ref={mobileNavButton} type="button" className="icon-btn mobile-nav-btn" aria-label="Toggle navigation" aria-expanded={mobileNavOpen} onClick={()=>setMobileNavOpen(v=>!v)}>{mobileNavOpen?<X size={18}/>:<Menu size={18}/>}</button><label className="search"><Search size={18}/><input aria-label="Search all devices" maxLength={255} placeholder="Search devices, IP, vendors..." value={query} onChange={e=>{setQuery(e.target.value);setInventoryPage(0);setSelected(null);setPage('Devices')}}/></label><button className="icon-btn" aria-label="Refresh data" onClick={()=>{setInventoryPage(0);setRevision(n=>n+1)}}><RefreshCw size={18}/></button><button className="avatar" aria-label="Connection settings" onClick={()=>open('Settings')}><Shield size={18}/></button></header>
+ <main inert={mobileNavOpen}><header className="workspace-topbar"><button ref={mobileNavButton} type="button" className="icon-btn mobile-nav-btn" aria-label="Toggle navigation" aria-expanded={mobileNavOpen} onClick={()=>setMobileNavOpen(v=>!v)}>{mobileNavOpen?<X size={18}/>:<Menu size={18}/>}</button><label className="search"><Search size={18}/><input aria-label="Search all devices" maxLength={255} placeholder="Search devices, IP, vendors..." value={query} onChange={e=>{setQuery(e.target.value);setInventoryPage(0);setSelected(null);setPage('Devices')}}/></label><select aria-label="Active site" className="site-switcher" value={activeSiteId??''} onChange={e=>{const val=e.target.value?Number(e.target.value):null;setActiveSiteId(val);setInventoryPage(0);setSelected(null);}}><option value="">All sites</option>{sitesList.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><button className="icon-btn" aria-label="Refresh data" onClick={()=>{setInventoryPage(0);setRevision(n=>n+1)}}><RefreshCw size={18}/></button><button className="avatar" aria-label="Connection settings" onClick={()=>open('Settings')}><Shield size={18}/></button></header>
  {error&&<div role="alert" className="notice"><CircleAlert size={20}/><span>{error}. Check the local API connection or enter an API key in Settings.</span><button onClick={()=>open('Settings')}>Settings</button></div>}
  {loading&&<p role="status" className="muted">Connecting to infrastructure...</p>}
  {page==='Overview'&&<><section className="hero"><span className="eyebrow">INFRASTRUCTURE / OVERVIEW</span><h1>{data?.ready?'Your infrastructure.':'Infrastructure at a glance.'}</h1><p>{data?.ready?'Connected to InfraPulse. Explore your discovered devices.':'Connect to your API to see real infrastructure data.'}</p></section>
@@ -249,6 +260,7 @@ function App(){
  <Suspense fallback={<p role="status" className="muted">Loading module...</p>}>
  {(['Discovery','Monitoring','History'] as Page[]).includes(page)&&<Workspace key={page} page={page} apiKey={key} devices={monitorDevices} revision={revision} initialDeviceId={monitorDevice?String(monitorDevice.id):''} scanId={scanId} scanStatus={scanStatus} submitting={submitting} scanError={scanError} uncertain={uncertain} submitScan={submitScan} retryStatus={()=>setPollRevision(n=>n+1)} clearScan={()=>{setScanId('');setScanStatus(null);setScanError('')}} acknowledge={()=>{setUncertain(false);setScanError('')}} monitoringTab={monitoringTab} setMonitoringTab={setMonitoringTab}/>}
  {page==='Incidents'&&<IncidentCenter apiKey={key} revision={revision}/>}
+ {page==='Sites'&&<SitesPage apiKey={key} revision={revision} activeSiteId={activeSiteId} isAdmin={!apiAuthEnabled||authUser?.role==='admin'||Boolean(key)} onSelectSite={id=>{setActiveSiteId(id);setInventoryPage(0);}} onSitesChanged={()=>setRevision(n=>n+1)}/>}
  {page==='Operations'&&<OperationsPage apiKey={key} revision={revision} onNavigate={open}/>}
  {page==='Diagnostics'&&<DiagnosticsPage apiKey={key} authenticated={Boolean(authUser)} devices={monitorDevices} revision={revision} initialUid={monitorDevice?.device_uid}/>}
  {page==='Storage Management'&&<StorageManagement apiKey={key} revision={revision}/>}

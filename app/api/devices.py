@@ -4,7 +4,7 @@ import json
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -12,6 +12,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.security import ensure_site_access, get_allowed_site_ids
 from app.models.asset import DeviceGroup, DeviceGroupMember, DeviceTag
 from app.models.device import Device
 from app.models.device_audit import DeviceAudit
@@ -49,6 +50,7 @@ def serialize_device(
         "display_name": device.display_name,
         "category": device.category,
         "site": device.site,
+        "site_id": device.site_id,
         "location": device.location,
         "floor": device.floor,
         "zone": device.zone,
@@ -89,11 +91,13 @@ def _load_asset_maps(db: Session, device_ids: list[int]) -> tuple[dict[int, list
 
 @router.get("/devices")
 def get_devices(
+    request: Request,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     q: str | None = Query(default=None, max_length=255, pattern=r"^[^\x00]*$"),
     status: Literal["online", "offline", "unknown"] | None = None,
     site: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
+    site_id: int | None = Query(default=None, ge=1),
     floor: str | None = Query(default=None, max_length=40, pattern=r"^[^\x00]*$"),
     zone: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
     category: str | None = Query(default=None, max_length=80, pattern=r"^[^\x00]*$"),
@@ -104,6 +108,9 @@ def get_devices(
     direction: Literal["asc", "desc"] = "asc",
     db: Session = Depends(get_db)
 ):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
     devices = list_devices(
         db,
         limit=limit,
@@ -111,6 +118,8 @@ def get_devices(
         query=q,
         status=status,
         site=site,
+        site_id=site_id,
+        allowed_site_ids=allowed,
         floor=floor,
         zone=zone,
         category=category,
@@ -128,6 +137,8 @@ def get_devices(
             query=q,
             status=status,
             site=site,
+            site_id=site_id,
+            allowed_site_ids=allowed,
             floor=floor,
             zone=zone,
             category=category,
@@ -150,18 +161,23 @@ def get_devices(
 
 @router.get("/devices/export")
 def export_devices(
+    request: Request,
     format: Literal["csv", "json"] = "csv",
     q: str | None = Query(default=None, max_length=255, pattern=r"^[^\x00]*$"),
     status: Literal["online", "offline", "unknown"] | None = None,
     site: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
+    site_id: int | None = Query(default=None, ge=1),
     category: str | None = Query(default=None, max_length=80, pattern=r"^[^\x00]*$"),
     vendor: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
     db: Session = Depends(get_db),
 ):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
     # Bound memory and response size; never silently truncate an export.
     max_rows = 10000
     rows = db.scalars(select(Device).where(
-        *_device_filters(q, status, site=site, category=category, vendor=vendor)
+        *_device_filters(q, status, site=site, site_id=site_id, allowed_site_ids=allowed, category=category, vendor=vendor)
     ).order_by(Device.id).limit(max_rows + 1)).all()
     if len(rows) > max_rows:
         raise HTTPException(status_code=413, detail="Export exceeds 10000 devices; narrow the filters")
@@ -210,7 +226,7 @@ def get_device_facets(db: Session = Depends(get_db)):
 
 
 @router.get("/devices/{device_id}/details-bundle")
-def get_device_details_bundle(device_id: int, db: Session = Depends(get_db)):
+def get_device_details_bundle(device_id: int, request: Request, db: Session = Depends(get_db)):
     """Return interfaces, topology connections, and associated incidents for Device Inspector."""
     from app.models.incident import Incident
     from app.models.topology import NeighborObservation, NetworkInterface
@@ -218,6 +234,7 @@ def get_device_details_bundle(device_id: int, db: Session = Depends(get_db)):
     device = db.get(Device, device_id)
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
+    ensure_site_access(request, db, device.site_id)
 
     ifaces = list(
         db.scalars(
@@ -294,8 +311,20 @@ def get_device_details_bundle(device_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/devices/summary")
-def device_summary(db: Session = Depends(get_db)):
-    counts = dict(db.execute(select(Device.status, func.count(Device.id)).group_by(Device.status)).all())
+def device_summary(
+    request: Request,
+    site_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+):
+    allowed = get_allowed_site_ids(request, db)
+    if site_id is not None:
+        ensure_site_access(request, db, site_id)
+    stmt = select(Device.status, func.count(Device.id))
+    if site_id is not None:
+        stmt = stmt.where(Device.site_id == site_id)
+    if allowed is not None:
+        stmt = stmt.where(Device.site_id.in_(allowed))
+    counts = dict(db.execute(stmt.group_by(Device.status)).all())
     total = sum(counts.values())
     return {"total": total, "online": counts.get("online", 0),
             "offline": counts.get("offline", 0),
@@ -305,6 +334,7 @@ def device_summary(db: Session = Depends(get_db)):
 @router.get("/devices/{device_id}")
 def get_device(
     device_id: int,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     device = db.get(Device, device_id)
@@ -314,6 +344,7 @@ def get_device(
             status_code=404,
             detail="Device not found"
         )
+    ensure_site_access(request, db, device.site_id)
 
     return serialize_device(device)
 
@@ -321,6 +352,7 @@ def get_device(
 def update_device_metadata(
     device_id: int,
     payload: DeviceMetadataUpdate,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     device = db.scalar(
@@ -328,6 +360,7 @@ def update_device_metadata(
     )
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
+    ensure_site_access(request, db, device.site_id)
     changes = {}
     for field, value in payload.model_dump(exclude_unset=True).items():
         previous = getattr(device, field)

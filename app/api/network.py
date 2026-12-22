@@ -1,7 +1,9 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request as FastAPIRequest
+from sqlalchemy.orm import Session
 
+from app.database import get_db
 from app.models.scan import ScanRequest
-from app.security import enforce_network_policy, NetworkPolicyError
+from app.security import enforce_network_policy, ensure_site_access, NetworkPolicyError
 from app.services.interfaces import get_interfaces
 from app.services.scanner import get_network_hosts, select_interface
 from app.services.scan_manager import ScanConflictError, scan_manager
@@ -30,9 +32,15 @@ def interfaces():
 
 
 @router.post("/scan", status_code=202)
-def start_scan(request: ScanRequest):
+def start_scan(
+    request: ScanRequest,
+    http_request: FastAPIRequest,
+    db: Session = Depends(get_db),
+):
 
     try:
+        if request.site_id is not None:
+            ensure_site_access(http_request, db, request.site_id)
         enforce_network_policy(request.network)
         hosts = get_network_hosts(request.network)
 
@@ -49,7 +57,8 @@ def start_scan(request: ScanRequest):
             interface_ip=request.interface_ip,
             resolve_dns=request.resolve_dns,
             workers=request.workers,
-            allow_large_scan=request.allow_large_scan
+            allow_large_scan=request.allow_large_scan,
+            site_id=request.site_id,
         )
 
     except NetworkPolicyError as error:
