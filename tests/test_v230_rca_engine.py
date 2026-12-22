@@ -39,7 +39,7 @@ def _mk_link(db, upstream: Device, downstream: Device, *, expires_at: datetime, 
     iface = NetworkInterface(
         device_id=upstream.id,
         collector="lldp",
-        interface_key=f"eth-{downstream.id}",
+        interface_key=f"eth-{downstream.id}-{uuid4().hex[:6]}",
         name=f"ether-{downstream.id}",
         admin_status="up",
         oper_status="up",
@@ -187,7 +187,7 @@ def test_rca_api_and_notification_rule_integration(clean_database):
             enabled=True,
             event_types_json=["RCA_ROOT_CAUSE_DETECTED"],
             min_severity="warning",
-            conditions_json={},
+            condition_json={},
             cooldown_seconds=60,
             channel_ids_json=[ch.id],
         )
