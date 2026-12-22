@@ -50,6 +50,9 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
   const [schedMsg, setSchedMsg] = useState('');
   const [runs, setRuns] = useState<Array<{ id: number; schedule_id: number | null; report_type: string; export_format: string; status: string; row_count: number; error: string | null; generated_at: string | null; download_available?: boolean }>>([]);
   const [tick, setTick] = useState(0);
+  const [scheduleState, setScheduleState] = useState<'loading'|'ready'|'error'>('loading');
+  const [runState, setRunState] = useState<'loading'|'ready'|'error'>('loading');
+  const validWindow = windowPreset !== 'custom' || (!!customStart && !!customEnd && new Date(customStart).getTime() < new Date(customEnd).getTime());
 
   const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
 
@@ -70,9 +73,10 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
   }
 
   useEffect(() => {
-    if (windowPreset === 'custom' && (!customStart || !customEnd)) return;
+    if (!validWindow) { setPreview(null); setLoading(false); setError('Choose a valid start and end time.'); return; }
     const c = new AbortController();
     setLoading(true);
+    setPreview(null);
     setError('');
     fetch(`/api/reports/preview?${buildParams()}`, { signal: c.signal, headers, cache: 'no-store' })
       .then(async (r) => {
@@ -98,16 +102,22 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
 
   useEffect(() => {
     const c = new AbortController();
+    setScheduleState('loading');
+    setRunState('loading');
     Promise.all([
       fetch('/api/reports/schedules', { signal: c.signal, headers, cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
       fetch('/api/reports/runs?limit=20', { signal: c.signal, headers, cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([schedRes, runsRes]) => {
         if (c.signal.aborted) return;
-        if (schedRes && Array.isArray(schedRes.schedules)) setSchedules(schedRes.schedules);
-        if (runsRes && Array.isArray(runsRes.runs)) setRuns(runsRes.runs);
+        const scheduleOk = !!schedRes && Array.isArray(schedRes.schedules);
+        const runsOk = !!runsRes && Array.isArray(runsRes.runs);
+        setSchedules(scheduleOk ? schedRes.schedules : []);
+        setRuns(runsOk ? runsRes.runs : []);
+        setScheduleState(scheduleOk ? 'ready' : 'error');
+        setRunState(runsOk ? 'ready' : 'error');
       })
-      .catch(() => {});
+      .catch(() => { if (!c.signal.aborted) { setScheduleState('error'); setRunState('error'); setSchedules([]); setRuns([]); } });
     return () => c.abort();
   }, [apiKey, revision, tick]);
 
@@ -135,6 +145,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
   }
 
   async function downloadReport(fmt: 'csv' | 'pdf') {
+    if (!validWindow) return;
     const p = buildParams(500);
     p.set('format', fmt);
     await downloadFile(`/api/reports/export?${p}`, `infrapulse-${reportType}-report.${fmt}`);
@@ -191,7 +202,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
   }
 
   return (
-    <section aria-label="Reports Center">
+    <section className="reports-workspace" aria-label="Reports Center">
       <div className="hero">
         <span className="eyebrow">OPERATIONS / REPORTS CENTER</span>
         <h1>Reports Center</h1>
@@ -204,20 +215,20 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
             <h2>Report Builder &amp; Preview</h2>
             <p>Filter, preview, and export structured CSV or PDF reports</p>
           </div>
-          <div className="actions" style={{ marginTop: 0 }}>
+          <div className="intelligence-actions">
             <button type="button" onClick={() => setTick((n) => n + 1)}>
               <RefreshCw size={15} /> Refresh
             </button>
-            <button type="button" disabled={exporting} onClick={() => void downloadReport('csv')}>
+            <button type="button" disabled={exporting || !validWindow || loading} onClick={() => void downloadReport('csv')}>
               <Download size={15} /> Export CSV
             </button>
-            <button type="button" disabled={exporting} onClick={() => void downloadReport('pdf')}>
+            <button type="button" disabled={exporting || !validWindow || loading} onClick={() => void downloadReport('pdf')}>
               <FileText size={15} /> Export PDF
             </button>
           </div>
         </div>
 
-        <div className="monitoring-fields-grid" style={{ marginTop: 14 }}>
+        <div className="monitoring-fields-grid intelligence-filter-grid">
           <label>
             Report Type
             <select
@@ -301,9 +312,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
 
         {preview && (
           <>
-            <p className="muted" style={{ marginTop: 12 }}>
-              <strong>{preview.title}</strong> · {preview.total} matching records
-            </p>
+            <div className="report-preview-summary"><strong>{preview.title}</strong><span>{preview.total} matching records · {preview.rows.length} preview rows</span><small>Generated {new Date(preview.generated_at).toLocaleString()}</small></div>
             <div className="table-scroll" style={{ marginTop: 10 }}>
               <table>
                 <thead>
@@ -410,7 +419,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
             <tbody>
               {schedules.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>No report schedules configured.</td>
+                  <td colSpan={7}>{scheduleState === 'loading' ? 'Loading schedules…' : scheduleState === 'error' ? 'Schedules unavailable.' : 'No report schedules configured.'}</td>
                 </tr>
               ) : (
                 schedules.map((s) => (
@@ -466,7 +475,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
             <tbody>
               {runs.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>No report executions recorded yet.</td>
+                  <td colSpan={7}>{runState === 'loading' ? 'Loading report history…' : runState === 'error' ? 'Report history unavailable.' : 'No report executions recorded yet.'}</td>
                 </tr>
               ) : (
                 runs.map((r) => (

@@ -28,7 +28,7 @@ test('v2.2.0 SLA & Availability Analytics renders KPIs, groups, data quality, an
           ip_address: '192.0.2.10',
           hostname: 'core-sw-1',
           bucket_minutes: 60,
-          total_samples: 12,
+          total_samples: 36,
           points: [
             {
               bucket_start: '2026-12-21T10:00:00Z',
@@ -39,6 +39,9 @@ test('v2.2.0 SLA & Availability Analytics renders KPIs, groups, data quality, an
               min_latency_ms: 2.1,
               max_latency_ms: 8.5,
             },
+            { bucket_start: '2026-12-21T11:00:00Z', sample_count: 12, online_count: 9, packet_loss_pct: 25, avg_latency_ms: 8.1, min_latency_ms: 4, max_latency_ms: 12 },
+            { bucket_start: '2026-12-21T12:00:00Z', sample_count: 0, online_count: 0, packet_loss_pct: null, avg_latency_ms: null, min_latency_ms: null, max_latency_ms: null },
+            { bucket_start: '2026-12-21T13:00:00Z', sample_count: 12, online_count: 12, packet_loss_pct: 0, avg_latency_ms: 2.4, min_latency_ms: 1, max_latency_ms: 4.2 },
           ],
         },
       });
@@ -141,5 +144,9 @@ test('v2.2.0 SLA & Availability Analytics renders KPIs, groups, data quality, an
   await expect(page.getByRole('cell', { name: 'Core Switches' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Latency' }).first().click();
-  await expect(page.getByText('12 samples, 60m buckets')).toBeVisible();
+  await expect(page.getByText('36 samples, 60m buckets')).toBeVisible();
+  await expect(page.locator('.analytics-chart')).toHaveCount(2);
+  await expect(page.locator('.analytics-chart').first().getByText('Average latency')).toBeVisible();
+  await expect(page.locator('.analytics-bar.missing')).toHaveCount(2);
+  await expect(page.locator('.analytics-bar.missing span')).toHaveCount(0);
 });

@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {Activity, ArrowUpRight, Check, CircleAlert, Download, Menu, Network, Search, Server, Settings, RefreshCw, Shield, Table, LayoutGrid, X, Clock, Database} from 'lucide-react';
 import './style.css';
 import './operations/operator-workspace.css';
+import './operations/intelligence-workspace.css';
 import './navigation/workspace-navigation.css';
 import './devices/device-inventory.css';
 import {DeviceInventoryView} from './devices/DeviceInventoryView';
