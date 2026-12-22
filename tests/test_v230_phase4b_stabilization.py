@@ -102,7 +102,13 @@ def test_v230_full_cross_subsystem_integration_and_site_isolation(clean_database
         db.add(user)
         db.flush()
         db.add(UserSiteScope(user_id=user.id, site_id=s1.id))
-        raw_token, _sess = create_session(db, user=user)
+        raw_token, _sess = create_session(
+            db,
+            user=user,
+            remember_me=False,
+            ip_address="127.0.0.1",
+            user_agent="pytest",
+        )
         db.commit()
         s1_id, s2_id = s1.id, s2.id
 
