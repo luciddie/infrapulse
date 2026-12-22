@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import './dashboard.css';
 import { Activity, AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Cpu, Plus, RotateCcw, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 
 type WidgetType = 'sla_incidents' | 'performance_latency' | 'agents_integrations' | 'infrastructure_health';
@@ -76,6 +77,9 @@ export function AdvancedDashboard({
   onNavigate: (page: 'Monitoring' | 'Incidents' | 'Network Agents' | 'Integrations') => void;
 }) {
   const [widgets, setWidgets] = useState<WidgetConfig[]>([]);
+  const [savedWidgets, setSavedWidgets] = useState<WidgetConfig[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [layoutAvailable, setLayoutAvailable] = useState(false);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [customized, setCustomized] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -87,6 +91,7 @@ export function AdvancedDashboard({
 
   useEffect(() => {
     const c = new AbortController();
+    setLoading(true);
     Promise.all([
       fetch('/api/dashboard/layout', { signal: c.signal, headers, cache: 'no-store' }).then((r) =>
         r.ok ? (r.json() as Promise<LayoutResponse>) : null,
@@ -99,18 +104,19 @@ export function AdvancedDashboard({
         if (c.signal.aborted) return;
         if (layout && Array.isArray(layout.widgets)) {
           setWidgets(layout.widgets);
+          setSavedWidgets(layout.widgets);
+          setLayoutAvailable(true);
           setCatalog(Array.isArray(layout.catalog) ? layout.catalog : []);
           setCustomized(Boolean(layout.customized));
         }
-        if (widgetsData && widgetsData.sla_incidents) {
-          setData(widgetsData);
-        }
+        setData(widgetsData?.sla_incidents && widgetsData.infrastructure_health && widgetsData.agents_integrations && Array.isArray(widgetsData.performance_latency?.points) ? widgetsData : null);
       })
-      .catch(() => {});
+      .catch(() => { if (!c.signal.aborted) setData(null); })
+      .finally(() => { if (!c.signal.aborted) setLoading(false); });
     return () => c.abort();
   }, [apiKey, revision]);
 
-  if (!data && widgets.length === 0) return null;
+  if (!layoutAvailable && !data) return <section className="panel dashboard-state" aria-label="Operations dashboard status"><h2>Operations &amp; Analytics</h2><p role="status">{loading ? 'Loading dashboard…' : 'Dashboard data unavailable.'}</p></section>;
 
   function moveWidget(index: number, delta: -1 | 1) {
     const nextIdx = index + delta;
@@ -142,6 +148,7 @@ export function AdvancedDashboard({
       if (!r.ok) throw new Error(`Save failed (${r.status})`);
       const res = (await r.json()) as LayoutResponse;
       setWidgets(res.widgets);
+      setSavedWidgets(res.widgets);
       setCustomized(true);
       setEditing(false);
       setStatusMsg('Dashboard layout saved.');
@@ -160,6 +167,7 @@ export function AdvancedDashboard({
       if (!r.ok) throw new Error(`Reset failed (${r.status})`);
       const res = (await r.json()) as LayoutResponse;
       setWidgets(res.widgets);
+      setSavedWidgets(res.widgets);
       setCustomized(false);
       setEditing(false);
       setStatusMsg('Dashboard layout reset to default.');
@@ -170,19 +178,18 @@ export function AdvancedDashboard({
     }
   }
 
-  const maxLatency = Math.max(
-    1,
-    ...(data?.performance_latency.points.map((p) => p.avg_latency_ms ?? 0) ?? [1]),
-  );
+  const measuredLatency = data?.performance_latency.points.flatMap(point => point.avg_latency_ms === null ? [] : [point.avg_latency_ms]) ?? [];
+  const peakLatency = measuredLatency.length ? Math.max(...measuredLatency) : null;
+  const maxLatency = Math.max(1, peakLatency ?? 0);
 
   return (
     <section className="dashboard-widgets-section" aria-label="Operations Dashboard Widgets">
-      <div className="panel-head" style={{ marginTop: 18, marginBottom: 12 }}>
+      <div className="panel-head dashboard-heading">
         <div>
           <h2>Operations &amp; Analytics</h2>
           <p>{customized ? 'Custom widget layout' : 'Default widget layout'}</p>
         </div>
-        <div className="actions" style={{ marginTop: 0 }}>
+        <div className="dashboard-actions">
           {editing ? (
             <>
               <button type="button" disabled={saving} onClick={() => void saveLayout()}>
@@ -191,12 +198,12 @@ export function AdvancedDashboard({
               <button type="button" disabled={saving} onClick={() => void resetLayout()}>
                 <RotateCcw size={15} /> Reset
               </button>
-              <button type="button" disabled={saving} onClick={() => setEditing(false)}>
-                Done
+              <button type="button" disabled={saving} onClick={() => { setWidgets(savedWidgets); setEditing(false); }}>
+                Cancel
               </button>
             </>
           ) : (
-            <button type="button" onClick={() => setEditing(true)}>
+            <button type="button" disabled={!layoutAvailable} onClick={() => setEditing(true)}>
               <SlidersHorizontal size={15} /> Customize dashboard
             </button>
           )}
@@ -230,6 +237,9 @@ export function AdvancedDashboard({
         </div>
       )}
 
+      {data && <small className="dashboard-timestamp">Updated {new Date(data.generated_at).toLocaleString()}</small>}
+      {!data && <p role="status" className="notice">{loading ? 'Loading widget data…' : 'Widget data unavailable.'}</p>}
+      {widgets.length === 0 && <p className="panel empty">No dashboard widgets configured. Customize the dashboard to add widgets.</p>}
       <div className="dashboard-widget-grid">
         {widgets.map((w, idx) => (
           <article
@@ -272,7 +282,7 @@ export function AdvancedDashboard({
             {w.type === 'sla_incidents' && data && (
               <div className="freshness-mini-grid">
                 <div className="freshness-tile">
-                  <strong className="green">
+                  <strong className={data.sla_incidents.avg_uptime_pct === null ? '' : 'green'}>
                     {data.sla_incidents.avg_uptime_pct !== null
                       ? `${data.sla_incidents.avg_uptime_pct.toFixed(2)}%`
                       : 'N/A'}
@@ -363,18 +373,18 @@ export function AdvancedDashboard({
                   <>
                     <div className="perf-chart-wrap">
                       <div className="perf-y-axis">
-                        <span>{maxLatency.toFixed(0)} ms</span>
-                        <span>{(maxLatency / 2).toFixed(0)} ms</span>
+                        <span>{Number(maxLatency.toFixed(1))} ms</span>
+                        <span>{Number((maxLatency / 2).toFixed(1))} ms</span>
                         <span>0 ms</span>
                       </div>
                       <div className="perf-bar-chart" role="img" aria-label="24h average latency trend">
                         {data.performance_latency.points.map((pt) => {
-                          const lat = pt.avg_latency_ms ?? 0;
-                          const pct = Math.max(8, Math.round((lat / maxLatency) * 100));
-                          const label = `${new Date(pt.hour_start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${lat.toFixed(1)} ms (${pt.sample_count} samples, ${pt.packet_loss_pct ?? 0}% loss)`;
+                          const lat = pt.avg_latency_ms;
+                          const pct = lat === null ? 0 : (lat / maxLatency) * 100;
+                          const label = `${new Date(pt.hour_start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${lat === null ? 'No latency measurement' : `${lat.toFixed(1)} ms`} (${pt.sample_count} samples, ${pt.packet_loss_pct === null ? 'loss unavailable' : `${pt.packet_loss_pct}% loss`})`;
                           return (
-                            <div key={pt.hour_start} className="perf-bar-col" title={label}>
-                              <div className="perf-bar" style={{ height: `${pct}%` }} />
+                            <div key={pt.hour_start} className={`perf-bar-col${lat === null ? ' missing' : lat === 0 ? ' zero' : ''}`} title={label} tabIndex={0} aria-label={label}>
+                              {lat !== null && <div className="perf-bar" style={{ height: `${pct}%` }} />}
                               <span className="perf-tooltip">{label}</span>
                             </div>
                           );
@@ -382,8 +392,9 @@ export function AdvancedDashboard({
                       </div>
                     </div>
                     <small style={{ marginTop: 8 }}>
-                      {data.performance_latency.total_samples} samples across {data.performance_latency.points.length} hourly bucket(s) (peak {maxLatency.toFixed(1)} ms)
+                      {data.performance_latency.total_samples} samples across {data.performance_latency.points.length} hourly bucket(s) (peak {peakLatency === null ? 'unavailable' : `${peakLatency.toFixed(1)} ms`})
                     </small>
+                    {data.performance_latency.points.some(point => point.avg_latency_ms === null) && <small className="perf-missing-legend">Hatched columns indicate missing latency measurements.</small>}
                   </>
                 )}
               </div>

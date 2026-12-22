@@ -153,12 +153,15 @@ def export_devices(
     format: Literal["csv", "json"] = "csv",
     q: str | None = Query(default=None, max_length=255, pattern=r"^[^\x00]*$"),
     status: Literal["online", "offline", "unknown"] | None = None,
+    site: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
+    category: str | None = Query(default=None, max_length=80, pattern=r"^[^\x00]*$"),
+    vendor: str | None = Query(default=None, max_length=120, pattern=r"^[^\x00]*$"),
     db: Session = Depends(get_db),
 ):
     # Bound memory and response size; never silently truncate an export.
     max_rows = 10000
     rows = db.scalars(select(Device).where(
-        *_device_filters(q, status)
+        *_device_filters(q, status, site=site, category=category, vendor=vendor)
     ).order_by(Device.id).limit(max_rows + 1)).all()
     if len(rows) > max_rows:
         raise HTTPException(status_code=413, detail="Export exceeds 10000 devices; narrow the filters")

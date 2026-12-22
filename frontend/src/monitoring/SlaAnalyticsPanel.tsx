@@ -106,6 +106,7 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
   const [selectedDeviceId, setSelectedDeviceId] = useState<number | null>(null);
   const [series, setSeries] = useState<TimeseriesResponse | null>(null);
   const [seriesBusy, setSeriesBusy] = useState(false);
+  const validWindow = windowPreset !== 'custom' || (!!customStart && !!customEnd && new Date(customStart).getTime() < new Date(customEnd).getTime());
 
   const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
 
@@ -124,9 +125,10 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
   }, [apiKey, revision]);
 
   useEffect(() => {
-    if (windowPreset === 'custom' && (!customStart || !customEnd)) return;
+    if (!validWindow) { setData(null); setLoading(false); setError('Choose a valid start and end time.'); return; }
     const c = new AbortController();
     setLoading(true);
+    setData(null);
     setError('');
     const params = new URLSearchParams({
       window: windowPreset,
@@ -171,9 +173,10 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
       setSeries(null);
       return;
     }
-    if (windowPreset === 'custom' && (!customStart || !customEnd)) return;
+    if (!validWindow) { setSeries(null); setSeriesBusy(false); return; }
     const c = new AbortController();
     setSeriesBusy(true);
+    setSeries(null);
     const params = new URLSearchParams({ window: windowPreset });
     if (windowPreset === 'custom') {
       params.set('start_at', new Date(customStart).toISOString());
@@ -198,7 +201,7 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
   }, [selectedDeviceId, windowPreset, customStart, customEnd, apiKey, refreshTick]);
 
   return (
-    <section className="panel workspace-table" aria-label="Availability & SLA Analytics">
+    <section className="panel workspace-table analytics-workspace" aria-label="Availability & SLA Analytics">
       <div className="panel-head">
         <div>
           <h2>Availability &amp; SLA Analytics</h2>
@@ -209,7 +212,7 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
         </button>
       </div>
 
-      <div className="monitoring-fields-grid" style={{ marginTop: 14 }}>
+      <div className="monitoring-fields-grid intelligence-filter-grid">
         <label>
           Time Window
           <select
@@ -292,9 +295,10 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
 
       {data && (
         <>
+          <div className="analytics-context"><span>Coverage: <strong>{data.summary.evaluated_devices} / {data.summary.total_devices}</strong> devices evaluated</span><small>{new Date(data.start_at).toLocaleString()} – {new Date(data.end_at).toLocaleString()}</small></div>
           <div className="sla-kpi-grid" style={{ marginTop: 16 }}>
             <article className="metric panel">
-              <div className="metric-icon green">
+              <div className={`metric-icon ${data.summary.avg_uptime_pct !== null && data.summary.avg_uptime_pct >= data.sla_target_pct ? 'green' : ''}`}>
                 <CheckCircle2 size={20} />
               </div>
               <div>
@@ -473,7 +477,7 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
                   <p>
                     {series
                       ? `${series.total_samples} samples, ${series.bucket_minutes}m buckets`
-                      : 'Loading timeseries...'}
+                      : seriesBusy ? 'Loading timeseries...' : 'Timeseries unavailable'}
                   </p>
                 </div>
                 <button type="button" onClick={() => setSelectedDeviceId(null)}>
@@ -481,11 +485,12 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
                 </button>
               </div>
               {seriesBusy && <p role="status">Loading latency buckets...</p>}
+              {!seriesBusy && !series && <p role="alert" className="notice">Latency history unavailable.</p>}
               {series && series.points.length === 0 && (
                 <p className="empty">No health check measurements recorded in this time window.</p>
               )}
               {series && series.points.length > 0 && (
-                <div className="table-scroll" style={{ marginTop: 10 }}>
+                <div className="analytics-series"><SeriesChart points={series.points}/><div className="table-scroll" style={{ marginTop: 10 }}>
                   <table>
                     <thead>
                       <tr>
@@ -512,7 +517,7 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </div></div>
               )}
             </div>
           )}
@@ -520,4 +525,9 @@ export function SlaAnalyticsPanel({ apiKey, revision }: { apiKey: string; revisi
       )}
     </section>
   );
+}
+
+function SeriesChart({ points }: { points: TimeseriesPoint[] }) {
+  const maxLatency = Math.max(1, ...points.flatMap(point => point.avg_latency_ms === null ? [] : [point.avg_latency_ms]));
+  return <div className="analytics-chart-grid">{([{key: 'avg_latency_ms', title: 'Average latency', unit: 'ms', max: maxLatency}, {key: 'packet_loss_pct', title: 'Packet loss', unit: '%', max: 100}] as const).map(metric => <figure key={metric.key} className="analytics-chart"><figcaption>{metric.title} <small>0–{Number(metric.max.toFixed(1))} {metric.unit}</small></figcaption><div className="analytics-bars" aria-label={metric.title}>{points.map(point => {const value = point[metric.key];const label = `${new Date(point.bucket_start).toLocaleString()} · ${value === null ? 'No measurement' : `${value.toFixed(1)} ${metric.unit}`} · ${point.sample_count} samples`;return <div key={point.bucket_start} className={`analytics-bar ${value === null ? 'missing' : value === 0 ? 'zero' : ''}`} tabIndex={0} title={label} aria-label={label}>{value !== null && <span style={{height: `${Math.min(100, value / metric.max * 100)}%`}}/>}</div>;})}</div><div className="analytics-chart-times"><small>{new Date(points[0].bucket_start).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</small><small>{new Date(points[points.length-1].bucket_start).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</small></div>{points.some(point => point[metric.key]===null)&&<small>Hatched columns indicate unavailable measurements.</small>}</figure>)}</div>;
 }

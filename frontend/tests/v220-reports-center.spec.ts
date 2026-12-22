@@ -71,4 +71,8 @@ test('v2.2.0 Reports Center previews all report types, exports CSV/PDF, and sche
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download archived report 7' }).click();
   expect((await downloadPromise).suggestedFilename()).toBe('infrapulse-report-7.csv');
+  await page.getByLabel('Report window').selectOption('custom');
+  await expect(page.getByText('Choose a valid start and end time.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
+  await expect(page.getByText('SLA Report', { exact: true })).toHaveCount(0);
 });

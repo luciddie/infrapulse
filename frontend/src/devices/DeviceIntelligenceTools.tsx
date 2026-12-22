@@ -244,7 +244,7 @@ export function CsvImportPanel({ apiKey, onImported }: { apiKey: string; onImpor
   }
 
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div className="inventory-csv-import">
       <button type="button" onClick={() => setOpen((v) => !v)}>
         <Upload size={15} /> {open ? 'Close CSV import' : 'Import CSV metadata'}
       </button>

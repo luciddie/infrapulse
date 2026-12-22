@@ -34,6 +34,7 @@ export function AccountSecurityPanel({
   const [pwError, setPwError] = useState('');
   const [pwMessage, setPwMessage] = useState('');
   const [revision, setRevision] = useState(0);
+  const [revoking, setRevoking] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -45,7 +46,7 @@ export function AccountSecurityPanel({
         if (!c.signal.aborted) setSessions(list);
       })
       .catch((err) => {
-        if (!c.signal.aborted) setSessionsError(err instanceof Error ? err.message : 'Failed to load sessions');
+        if (!c.signal.aborted) {setSessions([]);setSessionsError(err instanceof Error ? err.message : 'Failed to load sessions');}
       })
       .finally(() => {
         if (!c.signal.aborted) setSessionsBusy(false);
@@ -54,6 +55,10 @@ export function AccountSecurityPanel({
   }, [user, revision]);
 
   if (!user) return null;
+
+  const currentSession = sessions.find(session => session.is_current);
+  const currentRememberMe = currentSession?.remember_me ?? rememberMe;
+  const currentExpiresAt = currentSession?.expires_at ?? sessionExpiresAt;
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
@@ -85,6 +90,8 @@ export function AccountSecurityPanel({
   }
 
   async function handleRevoke(id: string) {
+    if (revoking) return;
+    setRevoking(true);
     setSessionsError('');
     try {
       const res = await revokeSession(id);
@@ -95,22 +102,24 @@ export function AccountSecurityPanel({
       setRevision((n) => n + 1);
     } catch (err) {
       setSessionsError(err instanceof Error ? err.message : 'Failed to revoke session');
-    }
+    } finally {setRevoking(false);}
   }
 
   async function handleRevokeOthers() {
+    if (revoking) return;
+    setRevoking(true);
     setSessionsError('');
     try {
       await revokeOtherSessions();
       setRevision((n) => n + 1);
     } catch (err) {
       setSessionsError(err instanceof Error ? err.message : 'Failed to revoke other sessions');
-    }
+    } finally {setRevoking(false);}
   }
 
   return (
     <div className="account-security-grid">
-      <section className="panel settings">
+      <section className="panel settings account-profile-panel">
         <div className="panel-head">
           <div>
             <h2>Account &amp; Security</h2>
@@ -118,17 +127,17 @@ export function AccountSecurityPanel({
           </div>
           <Shield size={18} />
         </div>
-        <dl>
+        <dl className="account-profile-details">
           <dt>User</dt>
           <dd>
             {user.display_name} (@{user.username})
           </dd>
           <dt>Role</dt>
-          <dd>{user.role}</dd>
+          <dd><span className="status-pill unknown">{user.role}</span></dd>
           <dt>Session lifetime</dt>
           <dd>
-            {rememberMe ? 'Remember me (up to 30 days)' : 'Standard (up to 24 hours)'}
-            {sessionExpiresAt ? ` — expires ${new Date(sessionExpiresAt).toLocaleString()}` : ''}
+            {currentRememberMe ? 'Remember me (up to 30 days)' : 'Standard (up to 24 hours)'}
+            {currentExpiresAt ? ` — expires ${new Date(currentExpiresAt).toLocaleString()}` : ''}
           </dd>
         </dl>
         <div className="actions">
@@ -138,8 +147,9 @@ export function AccountSecurityPanel({
           </button>
         </div>
 
-        <form className="auth-subform" onSubmit={(e) => void handleChangePassword(e)}>
-          <h3>Change password</h3>
+        <details className="account-password-details">
+          <summary>Change password</summary>
+          <form className="auth-subform" onSubmit={(e) => void handleChangePassword(e)}>
           <label>
             Current password
             <input
@@ -182,17 +192,18 @@ export function AccountSecurityPanel({
               {pwBusy ? 'Updating...' : 'Update password'}
             </button>
           </div>
-        </form>
+          </form>
+        </details>
       </section>
 
-      <section className="panel workspace-table">
+      <section className="panel workspace-table account-sessions-panel">
         <div className="panel-head">
           <div>
             <h2>Active sessions</h2>
             <p>Review and revoke active browser sessions.</p>
           </div>
           {sessions.length > 1 && (
-            <button type="button" onClick={() => void handleRevokeOthers()}>
+            <button type="button" disabled={revoking} onClick={() => void handleRevokeOthers()}>
               Revoke other sessions
             </button>
           )}
@@ -201,11 +212,11 @@ export function AccountSecurityPanel({
         {sessionsBusy ? (
           <p role="status">Loading sessions...</p>
         ) : sessions.length === 0 ? (
-          <p className="empty">No active sessions found.</p>
+          <p className="empty">{sessionsError?'Session records unavailable.':'No active sessions found.'}</p>
         ) : (
           <div className="session-list">
             {sessions.map((s) => (
-              <div key={s.id} className="audit-entry session-row">
+              <div key={s.id} className={`audit-entry session-row${s.is_current?' current':''}`}>
                 <div>
                   <strong>
                     {s.is_current ? 'Current session' : 'Session'}{' '}
@@ -221,6 +232,7 @@ export function AccountSecurityPanel({
                 <button
                   type="button"
                   aria-label={`Revoke session ${s.id}`}
+                  disabled={revoking}
                   onClick={() => void handleRevoke(s.id)}
                 >
                   <Trash2 size={15} />

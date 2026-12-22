@@ -83,10 +83,21 @@ test('v2.2.0 Integration Center manages mock connections, diagnostics, schedules
   await page.getByPlaceholder('Lab MikroTik Mock').fill('Lab MikroTik Mock');
   await page.getByRole('button', { name: 'Add connection' }).click();
   await expect(page.getByText('Integration connection created.')).toBeVisible();
+  await page.getByLabel('Search connections').fill('missing collector');
+  await expect(page.getByText('No matching connections.')).toBeVisible();
+  await page.getByLabel('Search connections').fill('');
+  await page.getByLabel('Filter connections').selectOption('mock');
+  await expect(page.getByText('Lab MikroTik Mock', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Diagnose' }).first().click();
   await expect(page.getByText('Mock collector ready for mikrotik')).toBeVisible();
 
   await page.getByRole('button', { name: 'Collect' }).first().click();
   await expect(page.getByText('Collection completed: 3 observations.')).toBeVisible();
+  await page.route('**/api/integration-sdk/connections/1', route => route.fulfill({ status: 503 }));
+  await page.getByRole('button', { name: 'Creds', exact: true }).click();
+  await page.getByPlaceholder('New secret / password').fill('fictional-test-value');
+  await page.getByRole('button', { name: 'Save encrypted' }).click();
+  await expect(page.getByText('Connection update failed (503)')).toBeVisible();
+  await expect(page.getByText('Encrypted credentials updated.')).toHaveCount(0);
 });

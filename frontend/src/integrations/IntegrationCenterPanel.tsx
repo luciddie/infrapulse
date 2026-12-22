@@ -48,6 +48,10 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [tick, setTick] = useState(0);
+  const [connectionState, setConnectionState] = useState<'loading'|'ready'|'error'>('loading');
+  const [runState, setRunState] = useState<'loading'|'ready'|'error'>('loading');
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
 
   const [name, setName] = useState('');
   const [vendor, setVendor] = useState<'mikrotik' | 'origo' | 'cudy'>('mikrotik');
@@ -64,14 +68,16 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
 
   useEffect(() => {
     const c = new AbortController();
+    setConnectionState('loading');
     fetch('/api/integration-sdk/connections', { signal: c.signal, headers, cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
         if (!c.signal.aborted && res && Array.isArray(res.connections)) {
           setConnections(res.connections);
-        }
+          setConnectionState('ready');
+        } else if (!c.signal.aborted) { setConnections([]); setConnectionState('error'); }
       })
-      .catch(() => {});
+      .catch(() => { if (!c.signal.aborted) { setConnections([]); setConnectionState('error'); } });
     return () => c.abort();
   }, [apiKey, revision, tick]);
 
@@ -81,6 +87,8 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
       return;
     }
     const c = new AbortController();
+    setRuns([]);
+    setRunState('loading');
     fetch(`/api/integration-sdk/connections/${selectedId}/runs?limit=15`, {
       signal: c.signal,
       headers,
@@ -90,9 +98,10 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
       .then((res) => {
         if (!c.signal.aborted && res && Array.isArray(res.runs)) {
           setRuns(res.runs);
-        }
+          setRunState('ready');
+        } else if (!c.signal.aborted) setRunState('error');
       })
-      .catch(() => {});
+      .catch(() => { if (!c.signal.aborted) setRunState('error'); });
     return () => c.abort();
   }, [selectedId, apiKey, tick]);
 
@@ -160,36 +169,54 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
     }
   }
 
+  async function updateConnection(id: number, method: 'PATCH' | 'DELETE', body?: object): Promise<boolean> {
+    if (busy) return false;
+    setBusy(true);
+    setMsg('');
+    try {
+      const response = await fetch(`/api/integration-sdk/connections/${id}`, {
+        method, headers: body ? { 'Content-Type': 'application/json', ...headers } : headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!response.ok) throw new Error(`Connection update failed (${response.status})`);
+      setTick(n => n + 1);
+      return true;
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : 'Connection update failed');
+      return false;
+    } finally { setBusy(false); }
+  }
+
   async function toggleEnabled(c: SdkConnection) {
-    await fetch(`/api/integration-sdk/connections/${c.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify({ enabled: !c.enabled }),
-    });
-    setTick((n) => n + 1);
+    if (await updateConnection(c.id, 'PATCH', { enabled: !c.enabled })) setMsg(c.enabled ? 'Connection disabled.' : 'Connection enabled.');
   }
 
   async function saveRotatedCredentials(id: number) {
     if (!rotateSecret.trim()) return;
-    await fetch(`/api/integration-sdk/connections/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify({ credentials: { password: rotateSecret } }),
-    });
-    setRotateId(null);
-    setRotateSecret('');
-    setMsg('Encrypted credentials updated.');
-    setTick((n) => n + 1);
+    if (await updateConnection(id, 'PATCH', { credentials: { password: rotateSecret } })) {
+      setRotateId(null);
+      setRotateSecret('');
+      setMsg('Encrypted credentials updated.');
+    }
   }
 
   async function removeConnection(id: number) {
-    await fetch(`/api/integration-sdk/connections/${id}`, { method: 'DELETE', headers });
-    if (selectedId === id) setSelectedId(null);
-    setTick((n) => n + 1);
+    if (await updateConnection(id, 'DELETE')) {
+      if (selectedId === id) setSelectedId(null);
+      if (diag?.connection_id === id) setDiag(null);
+      if (rotateId === id) { setRotateId(null); setRotateSecret(''); }
+      setMsg('Connection removed.');
+    }
   }
 
+  const visibleConnections = connections.filter(c => {
+    const matchesText = `${c.name} ${c.host} ${c.vendor}`.toLowerCase().includes(query.trim().toLowerCase());
+    const matchesFilter = filter === 'all' || (filter === 'mock' && c.mock_mode) || (filter === 'fresh' && c.freshness === 'fresh' && c.enabled && !c.last_error) || (filter === 'issues' && (!!c.last_error || c.freshness === 'stale')) || (filter === 'disabled' && !c.enabled);
+    return matchesText && matchesFilter;
+  });
+  const stats = [{key:'all',label:'Connections',count:connections.length},{key:'fresh',label:'Fresh & enabled',count:connections.filter(c=>c.freshness==='fresh'&&c.enabled&&!c.last_error).length},{key:'issues',label:'Stale / error',count:connections.filter(c=>!!c.last_error||c.freshness==='stale').length},{key:'mock',label:'Mock mode',count:connections.filter(c=>c.mock_mode).length}];
   return (
-    <section className="panel workspace-table" style={{ marginBottom: 16 }} aria-label="Integration Center">
+    <section className="panel workspace-table integration-workspace" style={{ marginBottom: 16 }} aria-label="Integration Center">
       <div className="panel-head">
         <div>
           <h2>Integration Center</h2>
@@ -200,7 +227,8 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
         </button>
       </div>
 
-      <form onSubmit={createConnection} className="monitoring-fields-grid" style={{ marginTop: 14 }}>
+      <div className="integration-kpis" aria-label="Integration summary">{stats.map(stat=><button type="button" className={`integration-kpi ${filter===stat.key ? 'active' : ''}`} aria-pressed={filter===stat.key} key={stat.key} onClick={()=>setFilter(stat.key)}><small>{stat.label}</small><strong>{connectionState==='ready'?stat.count:'—'}</strong></button>)}</div>
+      <details className="integration-create" open><summary>Add collector connection</summary><form onSubmit={createConnection} className="monitoring-fields-grid intelligence-filter-grid">
         <label>
           Connection Name
           <input required placeholder="Lab MikroTik Mock" value={name} onChange={(e) => setName(e.target.value)} />
@@ -238,7 +266,7 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
             <Plus size={15} /> Add connection
           </button>
         </div>
-      </form>
+      </form></details>
 
       {msg && (
         <p role="status" className="muted" style={{ marginTop: 10 }}>
@@ -246,6 +274,7 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
         </p>
       )}
 
+      <div className="integration-filter"><label>Search connections<input aria-label="Search connections" placeholder="Name, host, vendor…" value={query} onChange={event=>setQuery(event.target.value)}/></label><label>Connection state<select aria-label="Filter connections" value={filter} onChange={event=>setFilter(event.target.value)}><option value="all">All connections</option><option value="fresh">Fresh &amp; enabled</option><option value="issues">Stale / error</option><option value="mock">Mock mode</option><option value="disabled">Disabled</option></select></label></div>
       <div className="table-scroll" style={{ marginTop: 14 }}>
         <table>
           <thead>
@@ -258,12 +287,12 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
             </tr>
           </thead>
           <tbody>
-            {connections.length === 0 ? (
+            {visibleConnections.length === 0 ? (
               <tr>
-                <td colSpan={5}>No integration connections configured.</td>
+                <td colSpan={5}>{connectionState==='loading'?'Loading connections…':connectionState==='error'?'Integration connections unavailable.':connections.length?'No matching connections.':'No integration connections configured.'}</td>
               </tr>
             ) : (
-              connections.map((c) => (
+              visibleConnections.map((c) => (
                 <tr key={c.id}>
                   <td>
                     <strong>{c.name}</strong>
@@ -280,11 +309,13 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
                       Interval: {c.schedule_interval_seconds ? `${c.schedule_interval_seconds}s` : 'Manual'}
                     </small>
                     <small>
-                      Freshness: <strong>{c.freshness}</strong>
+                      Freshness: <span className={`status-pill ${c.freshness==='fresh'?'online':c.freshness==='stale'?'severity-warning':'unknown'}`}>{c.freshness}</span>
                     </small>
+                    <small>Last collection: {c.last_collected_at ? new Date(c.last_collected_at).toLocaleString() : 'Never'}</small>
+                    <small>Next run: {c.next_run_at ? new Date(c.next_run_at).toLocaleString() : '—'}</small>
                   </td>
                   <td>
-                    <span className={`status-pill ${c.last_error ? 'offline' : c.enabled ? 'online' : 'unknown'}`}>
+                    <span className={`status-pill ${c.last_error ? 'offline' : 'unknown'}`}>
                       {c.last_error ? 'Error' : c.enabled ? 'Enabled' : 'Disabled'}
                     </span>
                     {c.last_error && <small className="red">{c.last_error}</small>}
@@ -300,16 +331,16 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
                       <button type="button" disabled={busy || !c.enabled} onClick={() => void runAction(c.id, 'collect')}>
                         <Play size={14} /> Collect
                       </button>
-                      <button type="button" onClick={() => void toggleEnabled(c)}>
+                      <button type="button" disabled={busy} onClick={() => void toggleEnabled(c)}>
                         {c.enabled ? 'Disable' : 'Enable'}
                       </button>
-                      <button type="button" onClick={() => setRotateId(rotateId === c.id ? null : c.id)}>
+                      <button type="button" onClick={() => {setRotateSecret('');setRotateId(rotateId === c.id ? null : c.id);}}>
                         <KeyRound size={14} /> Creds
                       </button>
                       <button type="button" onClick={() => setSelectedId(c.id)}>
                         <Activity size={14} /> Runs
                       </button>
-                      <button type="button" aria-label={`Delete ${c.name}`} onClick={() => void removeConnection(c.id)}>
+                      <button type="button" aria-label={`Delete ${c.name}`} disabled={busy} onClick={() => void removeConnection(c.id)}>
                         <Trash2 size={14} />
                       </button>
                     </div>
@@ -332,7 +363,7 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
               value={rotateSecret}
               onChange={(e) => setRotateSecret(e.target.value)}
             />
-            <button type="button" onClick={() => void saveRotatedCredentials(rotateId)}>
+            <button type="button" disabled={busy || !rotateSecret.trim()} onClick={() => void saveRotatedCredentials(rotateId)}>
               Save encrypted
             </button>
           </div>
@@ -364,7 +395,7 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
 
       {selectedId !== null && (
         <div className="panel" style={{ marginTop: 12 }}>
-          <strong>Collection Run History (Connection #{selectedId})</strong>
+          <div className="panel-head"><strong>Collection Run History (Connection #{selectedId})</strong><button type="button" onClick={()=>setSelectedId(null)}>Close history</button></div>
           <div className="table-scroll" style={{ marginTop: 8 }}>
             <table>
               <thead>
@@ -379,7 +410,7 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
               <tbody>
                 {runs.length === 0 ? (
                   <tr>
-                    <td colSpan={5}>No runs recorded yet.</td>
+                    <td colSpan={5}>{runState==='loading'?'Loading collection history…':runState==='error'?'Collection history unavailable.':'No runs recorded yet.'}</td>
                   </tr>
                 ) : (
                   runs.map((r) => (
