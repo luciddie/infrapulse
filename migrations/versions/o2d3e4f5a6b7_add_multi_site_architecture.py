@@ -56,7 +56,6 @@ def upgrade() -> None:
         sa.CheckConstraint("sla_target_pct > 0 AND sla_target_pct <= 100", name="ck_sites_sla_target"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("site_uid"),
-        sa.UniqueConstraint("code"),
         sa.UniqueConstraint("name"),
     )
     op.create_index("ix_sites_code", "sites", ["code"], unique=True)
