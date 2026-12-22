@@ -9,6 +9,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.integrations.registry import (
+    circuit_breaker,
+    connector_rate_limiter,
+    connector_registry,
+    negotiate_agent_capabilities,
+)
 from app.integrations.sdk import get_connector
 from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
 from app.models.network_agent import IntegrationSnapshot, NetworkAgent
@@ -24,7 +30,7 @@ router = APIRouter(prefix="/api/integration-sdk", tags=["Integration SDK"])
 
 class ConnectionCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
-    vendor: Literal["mikrotik", "origo", "cudy", "snmp", "lldp", "fdb", "generic"]
+    vendor: str = Field(..., min_length=1, max_length=32)
     host: str = Field(..., min_length=1, max_length=120)
     site_id: int | None = None
     port: int | None = Field(default=None, ge=1, le=65535)
@@ -61,6 +67,7 @@ def _serialize_connection(c: IntegrationConnection) -> dict:
         if age is None
         else ("fresh" if age <= c.freshness_ttl_seconds else "stale")
     )
+    manifest = connector_registry.get_manifest(c.vendor)
     return {
         "id": c.id,
         "name": c.name,
@@ -73,6 +80,8 @@ def _serialize_connection(c: IntegrationConnection) -> dict:
         "has_credentials": bool(c.credentials_encrypted),
         "config": c.config_json or {},
         "capabilities": c.capabilities_json or [],
+        "contract_version": manifest.contract_version if manifest else "2.0.0",
+        "circuit_breaker": circuit_breaker.status(c.id),
         "retry_max_attempts": c.retry_max_attempts,
         "retry_backoff_seconds": c.retry_backoff_seconds,
         "freshness_ttl_seconds": c.freshness_ttl_seconds,
@@ -100,6 +109,11 @@ def _serialize_run(r: IntegrationCollectionRun) -> dict:
     }
 
 
+@router.get("/connectors")
+def list_connectors():
+    return {"connectors": [m.to_dict() for m in connector_registry.list_manifests()]}
+
+
 @router.get("/connections")
 def list_connections(
     request: Request,
@@ -122,6 +136,8 @@ def list_connections(
 def create_connection(payload: ConnectionCreateRequest, request: Request, db: Session = Depends(get_db)):
     if payload.site_id is not None:
         ensure_site_access(request, db, payload.site_id)
+    if connector_registry.get_manifest(payload.vendor) is None:
+        raise HTTPException(status_code=422, detail=f"Unsupported connector vendor: {payload.vendor}")
     try:
         enforce_network_policy(payload.host)
     except NetworkPolicyError as exc:
@@ -236,10 +252,20 @@ def diagnose_connection(conn_id: int, db: Session = Depends(get_db)):
     else:
         checks.append({"check": "last_run", "ok": True, "detail": "No recent collection errors recorded"})
 
+    cb_status = circuit_breaker.status(conn.id)
+    if cb_status["state"] == "open":
+        checks.append({"check": "circuit_breaker", "ok": False, "detail": f"Circuit open until {cb_status['open_until']}"})
+        recommendations.append("Wait for circuit breaker cooldown or validate connectivity before retrying.")
+    else:
+        checks.append({"check": "circuit_breaker", "ok": True, "detail": f"State: {cb_status['state']}"})
+
+    manifest = connector_registry.get_manifest(conn.vendor)
     overall_ok = all(item["ok"] for item in checks)
     return {
         "connection_id": conn.id,
         "vendor": conn.vendor,
+        "contract_version": manifest.contract_version if manifest else "2.0.0",
+        "circuit_breaker": cb_status,
         "mock_mode": conn.mock_mode,
         "healthy": overall_ok,
         "checks": checks,
@@ -278,6 +304,12 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
         raise HTTPException(status_code=404, detail="Connection not found")
     if not conn.enabled:
         raise HTTPException(status_code=409, detail="Connection is disabled")
+    cb_allowed, _cb_state = circuit_breaker.allow_request(conn.id)
+    if not cb_allowed:
+        raise HTTPException(status_code=429, detail="Connector circuit breaker is open; retry after cooldown")
+    allowed_rl, _rl_count = connector_rate_limiter.check_and_record(conn.id)
+    if not allowed_rl:
+        raise HTTPException(status_code=429, detail="Connector rate limit exceeded; retry in 60s")
     connector = get_connector(conn.vendor)
     creds = decrypt_credentials(conn.credentials_encrypted)
     now = datetime.now(timezone.utc)
@@ -297,6 +329,15 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
             raise HTTPException(status_code=404, detail="Agent not found")
         if agent.status == "disabled":
             raise HTTPException(status_code=409, detail="Agent is disabled")
+        manifest = connector_registry.get_manifest(conn.vendor)
+        if manifest is not None:
+            ok_cap, cap_reason = negotiate_agent_capabilities(
+                getattr(agent, "version", None),
+                getattr(agent, "capabilities_json", None),
+                manifest,
+            )
+            if not ok_cap:
+                raise HTTPException(status_code=409, detail=cap_reason or "Agent capabilities incompatible with connector")
         target_cidr = f"{conn.host}/32"
         if not agent_repo.is_cidr_allowed_for_agent(agent, target_cidr):
             raise HTTPException(status_code=403, detail="Target host is outside agent allowed CIDRs")
@@ -376,11 +417,13 @@ def run_collection(conn_id: int, payload: CollectRequest, db: Session = Depends(
     )
     db.add(run)
     if res.ok:
+        circuit_breaker.record_success(conn.id)
         conn.last_collected_at = now
         conn.last_error = None
         if conn.schedule_interval_seconds:
             conn.next_run_at = now + timedelta(seconds=conn.schedule_interval_seconds)
     else:
+        circuit_breaker.record_failure(conn.id)
         conn.last_error = res.error.message if res.error else "Collection failed"
     db.commit()
     db.refresh(run)

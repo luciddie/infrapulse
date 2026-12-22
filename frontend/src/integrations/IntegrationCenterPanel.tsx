@@ -1,16 +1,40 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, KeyRound, Play, Plus, RefreshCw, ShieldCheck, Stethoscope, Trash2 } from 'lucide-react';
 
+type JsonSchemaProp = {
+  type?: string;
+  default?: unknown;
+  enum?: string[];
+  description?: string;
+  title?: string;
+  minimum?: number;
+  maximum?: number;
+};
+
+type ConnectorManifest = {
+  vendor: string;
+  display_name: string;
+  contract_version: string;
+  capabilities: string[];
+  supported_protocols?: string[];
+  min_agent_version?: string;
+  required_agent_capabilities?: string[];
+  config_schema?: { type?: string; properties?: Record<string, JsonSchemaProp>; required?: string[] };
+  credential_schema?: { type?: string; properties?: Record<string, JsonSchemaProp>; required?: string[] };
+};
+
 type SdkConnection = {
   id: number;
   name: string;
-  vendor: 'mikrotik' | 'origo' | 'cudy' | 'snmp' | 'lldp' | 'fdb' | 'generic';
+  vendor: string;
   host: string;
   port: number | null;
   protocol: string;
   enabled: boolean;
   has_credentials: boolean;
   capabilities: string[];
+  contract_version?: string;
+  circuit_breaker?: { state: string; failures: number; open_until?: string | null };
   freshness_ttl_seconds: number;
   freshness: 'fresh' | 'stale' | 'unknown';
   schedule_interval_seconds: number | null;
@@ -54,7 +78,9 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
   const [query, setQuery] = useState('');
 
   const [name, setName] = useState('');
-  const [vendor, setVendor] = useState<'mikrotik' | 'origo' | 'cudy'>('mikrotik');
+  const [vendor, setVendor] = useState<string>('mikrotik');
+  const [manifests, setManifests] = useState<ConnectorManifest[]>([]);
+  const [configValues, setConfigValues] = useState<Record<string, unknown>>({});
   const [host, setHost] = useState('192.0.2.1');
   const [scheduleSec, setScheduleSec] = useState('300');
   const [mockMode, setMockMode] = useState(true);
@@ -65,6 +91,35 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
   const [rotateSecret, setRotateSecret] = useState('');
 
   const headers: Record<string, string> = apiKey ? { 'X-API-Key': apiKey } : {};
+  const selectedManifest = manifests.find((m) => m.vendor === vendor) ?? null;
+
+  useEffect(() => {
+    const c = new AbortController();
+    fetch('/api/integration-sdk/connectors', { signal: c.signal, headers, cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (!c.signal.aborted && res && Array.isArray(res.connectors)) {
+          setManifests(res.connectors);
+        }
+      })
+      .catch(() => undefined);
+    return () => c.abort();
+  }, [apiKey, revision]);
+
+  useEffect(() => {
+    const props = selectedManifest?.config_schema?.properties;
+    if (!props) {
+      setConfigValues({});
+      return;
+    }
+    const defaults: Record<string, unknown> = {};
+    for (const [key, schema] of Object.entries(props)) {
+      if (schema.default !== undefined) {
+        defaults[key] = schema.default;
+      }
+    }
+    setConfigValues(defaults);
+  }, [vendor, manifests]);
 
   useEffect(() => {
     const c = new AbortController();
@@ -121,6 +176,7 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
           host: host.trim(),
           mock_mode: mockMode,
           schedule_interval_seconds: scheduleSec ? Number(scheduleSec) : null,
+          config: configValues,
           credentials: creds,
         }),
       });
@@ -234,17 +290,96 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
           <input required placeholder="Lab MikroTik Mock" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <label>
-          Vendor
-          <select value={vendor} onChange={(e) => setVendor(e.target.value as 'mikrotik' | 'origo' | 'cudy')}>
-            <option value="mikrotik">MikroTik</option>
-            <option value="origo">ORIGO</option>
-            <option value="cudy">Cudy</option>
+          Vendor {selectedManifest ? <small style={{ opacity: 0.7 }}>(v{selectedManifest.contract_version})</small> : null}
+          <select value={vendor} onChange={(e) => setVendor(e.target.value)}>
+            {manifests.length > 0 ? (
+              manifests.map((m) => (
+                <option key={m.vendor} value={m.vendor}>
+                  {m.display_name}
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="mikrotik">MikroTik</option>
+                <option value="origo">ORIGO</option>
+                <option value="cudy">Cudy</option>
+              </>
+            )}
           </select>
         </label>
         <label>
           Host (IP/CIDR)
           <input required value={host} onChange={(e) => setHost(e.target.value)} />
         </label>
+        {selectedManifest?.config_schema?.properties &&
+          Object.entries(selectedManifest.config_schema.properties).map(([key, prop]) => {
+            const labelText = prop.title || key.replace(/_/g, ' ');
+            const val = configValues[key];
+            if (Array.isArray(prop.enum) && prop.enum.length > 0) {
+              return (
+                <label key={key}>
+                  {labelText}
+                  <select
+                    value={String(val ?? prop.default ?? prop.enum[0])}
+                    onChange={(e) => setConfigValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                  >
+                    {prop.enum.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            }
+            if (prop.type === 'boolean') {
+              return (
+                <label
+                  key={key}
+                  className="consent"
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'end', paddingBottom: 10 }}
+                >
+                  <input
+                    type="checkbox"
+                    style={{ width: 'auto' }}
+                    checked={Boolean(val ?? prop.default ?? false)}
+                    onChange={(e) => setConfigValues((prev) => ({ ...prev, [key]: e.target.checked }))}
+                  />
+                  <span>{labelText}</span>
+                </label>
+              );
+            }
+            if (prop.type === 'integer' || prop.type === 'number') {
+              return (
+                <label key={key}>
+                  {labelText}
+                  <input
+                    type="number"
+                    min={prop.minimum}
+                    max={prop.maximum}
+                    value={val !== undefined ? String(val) : prop.default !== undefined ? String(prop.default) : ''}
+                    onChange={(e) =>
+                      setConfigValues((prev) => ({
+                        ...prev,
+                        [key]: e.target.value === '' ? undefined : Number(e.target.value),
+                      }))
+                    }
+                  />
+                </label>
+              );
+            }
+            return (
+              <label key={key}>
+                {labelText}
+                <input
+                  type="text"
+                  placeholder={prop.description || ''}
+                  value={val !== undefined ? String(val) : prop.default !== undefined ? String(prop.default) : ''}
+                  onChange={(e) => setConfigValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                />
+              </label>
+            );
+          })}
         <label>
           Schedule (seconds)
           <input type="number" min={60} max={86400} value={scheduleSec} onChange={(e) => setScheduleSec(e.target.value)} />
@@ -299,6 +434,8 @@ export function IntegrationCenterPanel({ apiKey, revision }: { apiKey: string; r
                     <small>
                       {c.vendor} · {c.host} {c.mock_mode ? '· MOCK' : ''} ·{' '}
                       {c.has_credentials ? 'Encrypted creds' : 'No creds'}
+                      {c.contract_version ? ` · SDK v${c.contract_version}` : ''}
+                      {c.circuit_breaker?.state === 'open' ? ' · CIRCUIT OPEN' : ''}
                     </small>
                   </td>
                   <td>
