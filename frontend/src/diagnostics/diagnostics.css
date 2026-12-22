@@ -1,4 +1,7 @@
 ﻿.diagnostic-stack {display:grid;gap:16px;min-width:0;}
+.diagnostic-stack > * {min-width:0;}
+.diagnostic-stack .panel-head {flex-wrap:wrap;}
+.diagnostic-stack .panel-head > div {min-width:0;}
 .diagnostic-fields {display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:8px 16px;margin:12px 0;}
 .diagnostic-fields dt {opacity:.72;}
 .diagnostic-fields dd {margin:0;overflow-wrap:anywhere;}
