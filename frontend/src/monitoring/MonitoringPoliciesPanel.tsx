@@ -85,7 +85,12 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
   const [groups, setGroups] = useState<DeviceGroupOption[]>([]);
   const [freshness, setFreshness] = useState<FreshnessItem[]>([]);
   const [jobs, setJobs] = useState<AgentJobRow[]>([]);
-  const [queue, setQueue] = useState<QueueCounts>({ queued: 0, running: 0, failed: 0 });
+  const [queue, setQueue] = useState<QueueCounts | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [freshnessPage, setFreshnessPage] = useState(0);
+  const [jobFilter, setJobFilter] = useState('all');
+  const [chartError, setChartError] = useState(false);
   const [localRev, setLocalRev] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -110,6 +115,8 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
   useEffect(() => {
     const c = new AbortController();
     const headers: HeadersInit = apiKey ? { 'X-API-Key': apiKey } : {};
+    setLoading(true);
+    setLoadError(false);
     Promise.all([
       fetch('/api/monitoring-policies', { signal: c.signal, headers, cache: 'no-store' }).then((r) =>
         r.ok ? r.json() : Promise.reject(new Error(`Policies (${r.status})`)),
@@ -136,13 +143,14 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
         if (!agentId && agList.length > 0) setAgentId(String(agList[0].id));
         setGroups(Array.isArray(groupData.groups) ? (groupData.groups as DeviceGroupOption[]) : []);
         setFreshness((freshData.devices ?? []) as FreshnessItem[]);
-        setQueue((freshData.queue ?? { queued: 0, running: 0, failed: 0 }) as QueueCounts);
+        setQueue(freshData.queue ?? null);
+        setFreshnessPage(0);
         setJobs(Array.isArray(jobsData.jobs) ? (jobsData.jobs as AgentJobRow[]) : []);
         setError('');
       })
       .catch((err) => {
-        if (!c.signal.aborted) setError(err instanceof Error ? err.message : 'Failed to load policies');
-      });
+        if (!c.signal.aborted) { setError(err instanceof Error ? err.message : 'Failed to load policies'); setLoadError(true); setQueue(null); setPolicies([]); setFreshness([]); setJobs([]); }
+      }).finally(() => { if (!c.signal.aborted) setLoading(false); });
     return () => c.abort();
   }, [apiKey, revision, localRev]);
 
@@ -154,13 +162,15 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
     const c = new AbortController();
     const headers: HeadersInit = apiKey ? { 'X-API-Key': apiKey } : {};
     setChartBusy(true);
+    setChartError(false);
+    setChartChecks([]);
     fetch(`/api/devices/${chartDevice.device_id}/health?limit=30`, { signal: c.signal, headers, cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : { checks: [] }))
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error('Health history unavailable')))
       .then((d) => {
         if (!c.signal.aborted) setChartChecks(Array.isArray(d.checks) ? (d.checks as HealthCheckRow[]) : []);
       })
       .catch(() => {
-        if (!c.signal.aborted) setChartChecks([]);
+        if (!c.signal.aborted) { setChartChecks([]); setChartError(true); }
       })
       .finally(() => {
         if (!c.signal.aborted) setChartBusy(false);
@@ -268,6 +278,8 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
     stateFilter === 'all' ? freshness : freshness.filter((item) => item.state === stateFilter);
 
   const monitoringJobs = jobs.filter((j) => j.job_type === 'ping_batch' || jobs.length <= 10);
+  const visibleJobs = monitoringJobs.filter(job => jobFilter === 'all' || job.status === jobFilter);
+  const freshnessPageCount = Math.max(1, Math.ceil(filteredFreshness.length / 30));
   const maxLatency = Math.max(
     10,
     ...chartChecks.map((c) => (typeof c.latency_ms === 'number' ? c.latency_ms : 0)),
@@ -280,7 +292,7 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
           <div>
             <h2>Monitoring Policies &amp; Queue Status</h2>
             <p>
-              Queued: {queue.queued} · Running: {queue.running} · Failed: {queue.failed}
+              {queue ? `Queued: ${queue.queued} · Running: ${queue.running} · Failed: ${queue.failed}` : loading ? 'Loading queue…' : 'Queue data unavailable'}
             </p>
           </div>
           <div className="actions">
@@ -311,6 +323,9 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
           </p>
         )}
 
+        <div className="operator-kpi-grid" aria-label="Monitoring queue summary">
+          {(['queued', 'running', 'failed'] as const).map(state => <button key={state} type="button" className={`operator-kpi ${jobFilter === state ? 'selected' : ''}`} aria-pressed={jobFilter === state} onClick={() => setJobFilter(current => current === state ? 'all' : state)}><small>{state}</small><strong className={state === 'failed' && (queue?.failed ?? 0) > 0 ? 'red' : ''}>{queue?.[state] ?? '—'}</strong></button>)}
+        </div>
         {showCreate && (
           <form className="panel settings monitoring-form-grid" onSubmit={(e) => void handleSubmit(e)}>
             <h3>{editingId ? `Edit policy #${editingId}` : 'Create monitoring policy'}</h3>
@@ -404,7 +419,7 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
         )}
 
         {policies.length === 0 ? (
-          <p className="empty">No monitoring policies configured.</p>
+          <p className="empty">{loading ? 'Loading monitoring policies…' : loadError ? 'Monitoring policies unavailable.' : 'No monitoring policies configured.'}</p>
         ) : (
           <div className="table-scroll">
             <table>
@@ -449,7 +464,7 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
                     <td>{p.next_run_at ? new Date(p.next_run_at).toLocaleString() : '-'}</td>
                     <td>{p.last_success_at ? new Date(p.last_success_at).toLocaleString() : '-'}</td>
                     <td>{p.last_error ?? '-'}</td>
-                    <td className="actions">
+                    <td><div className="table-actions">
                       <button type="button" onClick={() => void policyAction(p.id, 'run-now')}>
                         Run now
                       </button>
@@ -463,7 +478,7 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
                       <button type="button" aria-label={`Delete ${p.name}`} onClick={() => void policyAction(p.id, 'delete')}>
                         <Trash2 size={14} />
                       </button>
-                    </td>
+                    </div></td>
                   </tr>
                 ))}
               </tbody>
@@ -479,7 +494,7 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
             <p>Agent-aware availability states separated from stale or paused checks</p>
           </div>
           {stateFilter !== 'all' && (
-            <button type="button" onClick={() => setStateFilter('all')}>
+            <button type="button" onClick={() => { setStateFilter('all'); setFreshnessPage(0); }}>
               Show all ({freshness.length})
             </button>
           )}
@@ -491,10 +506,11 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
               key={st.key}
               type="button"
               className={'freshness-tile freshness-filter-btn ' + (stateFilter === st.key ? 'active' : '')}
-              onClick={() => setStateFilter((cur) => (cur === st.key ? 'all' : st.key))}
+              aria-pressed={stateFilter === st.key}
+              onClick={() => { setStateFilter((cur) => (cur === st.key ? 'all' : st.key)); setFreshnessPage(0); }}
             >
               <strong className={st.key === 'online' ? 'green' : st.key === 'offline' ? 'red' : ''}>
-                {stateCounts[st.key]}
+                {loading || loadError ? '—' : stateCounts[st.key]}
               </strong>
               <small>{st.label}</small>
             </button>
@@ -517,31 +533,26 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
             </div>
             {chartBusy ? (
               <p role="status">Loading latency history...</p>
+            ) : chartError ? (
+              <p role="alert" className="notice">Latency history unavailable.</p>
             ) : chartChecks.length === 0 ? (
               <p className="muted">No health checks recorded yet for this device.</p>
             ) : (
               <div className="latency-bars" aria-label="Device latency history chart">
                 {[...chartChecks].reverse().map((chk) => {
-                  const pct =
-                    chk.status === 'online' && typeof chk.latency_ms === 'number'
-                      ? Math.max(12, Math.min(100, Math.round((chk.latency_ms / maxLatency) * 100)))
-                      : 100;
-                  const bg = chk.status === 'online' ? '#8dd47e' : '#f58a8a';
-                  return (
-                    <div
-                      key={chk.id}
-                      title={`${new Date(chk.checked_at).toLocaleString()} — ${chk.status}${chk.latency_ms !== null ? ` (${chk.latency_ms} ms)` : ''}`}
-                      style={{ height: `${pct}%`, background: bg }}
-                    />
-                  );
+                  const measured = chk.status === 'online' && typeof chk.latency_ms === 'number';
+                  const pct = measured ? Math.min(100, (chk.latency_ms! / maxLatency) * 100) : 0;
+                  const label = `${new Date(chk.checked_at).toLocaleString()} — ${chk.status}${measured ? ` (${chk.latency_ms} ms)` : ' · latency unavailable'}`;
+                  return <div key={chk.id} className={`monitoring-latency-sample${!measured ? ' missing' : pct === 0 ? ' zero' : ''}`} tabIndex={0} title={label} aria-label={label}>{measured && <span style={{ height: `${pct}%` }} />}</div>;
                 })}
               </div>
             )}
+            <small>Hatched columns indicate checks without a latency measurement.</small>
           </div>
         )}
 
         {filteredFreshness.length === 0 ? (
-          <p className="empty">No matching devices in inventory.</p>
+          <p className="empty">{loading ? 'Loading device freshness…' : loadError ? 'Freshness data unavailable.' : 'No matching devices in inventory.'}</p>
         ) : (
           <div className="table-scroll">
             <table>
@@ -557,7 +568,7 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
                 </tr>
               </thead>
               <tbody>
-                {filteredFreshness.slice(0, 30).map((item) => (
+                {filteredFreshness.slice(freshnessPage * 30, (freshnessPage + 1) * 30).map((item) => (
                   <tr key={item.device_id}>
                     <td>{item.hostname ? `${item.hostname} (${item.ip_address})` : item.ip_address}</td>
                     <td>
@@ -585,17 +596,19 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
             </table>
           </div>
         )}
+        {filteredFreshness.length > 30 && <div className="operator-pagination"><small>Showing {freshnessPage * 30 + 1}–{Math.min((freshnessPage + 1) * 30, filteredFreshness.length)} of {filteredFreshness.length} loaded devices</small><button type="button" disabled={freshnessPage === 0} onClick={() => setFreshnessPage(page => page - 1)}>Previous</button><button type="button" disabled={freshnessPage + 1 >= freshnessPageCount} onClick={() => setFreshnessPage(page => page + 1)}>Next</button></div>}
       </section>
 
       <section className="panel workspace-table">
         <div className="panel-head">
           <div>
-            <h2>Agent Monitoring Queue &amp; Execution History ({monitoringJobs.length})</h2>
+            <h2>Agent Monitoring Queue &amp; Execution History ({visibleJobs.length})</h2>
             <p>Recent ping_batch runs, retry attempts, timeouts, and failure reasons</p>
           </div>
+          <select aria-label="Filter monitoring jobs" value={jobFilter} onChange={event => setJobFilter(event.target.value)}><option value="all">All jobs</option>{[...new Set(['queued', 'running', 'failed', 'completed', ...monitoringJobs.map(job => job.status)])].map(status => <option key={status} value={status}>{status}</option>)}</select>
         </div>
-        {monitoringJobs.length === 0 ? (
-          <p className="empty">No monitoring jobs recorded yet.</p>
+        {visibleJobs.length === 0 ? (
+          <p className="empty">{loading ? 'Loading jobs…' : loadError ? 'Job history unavailable.' : 'No matching monitoring jobs recorded.'}</p>
         ) : (
           <div className="table-scroll">
             <table>
@@ -611,7 +624,7 @@ export function MonitoringPoliciesPanel({ apiKey, revision }: { apiKey: string; 
                 </tr>
               </thead>
               <tbody>
-                {monitoringJobs.slice(0, 20).map((j) => (
+                {visibleJobs.map((j) => (
                   <tr key={j.id}>
                     <td>#{j.id}</td>
                     <td>{j.target_cidr}</td>

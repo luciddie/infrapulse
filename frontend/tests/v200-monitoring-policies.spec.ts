@@ -7,6 +7,9 @@ test('v2.0.0 monitoring policies, data freshness, and agent job lifecycle column
     if (url.includes('/api/devices/summary')) {
       return route.fulfill({ json: { total: 2, online: 1, offline: 0, unknown: 1 } });
     }
+    if (url.includes('/api/devices/1/health')) {
+      return route.fulfill({ json: { checks: [{ id: 1, status: 'no_response', latency_ms: null, checked_at: '2026-12-09T12:00:00Z' }, { id: 2, status: 'online', latency_ms: 0, checked_at: '2026-12-09T12:01:00Z' }] } });
+    }
     if (url.includes('/api/devices')) {
       return route.fulfill({ json: { total: 2, devices: [] } });
     }
@@ -141,6 +144,14 @@ test('v2.0.0 monitoring policies, data freshness, and agent job lifecycle column
   await expect(page.getByText('Queued: 1 · Running: 1 · Failed: 1')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Data Freshness (1)' })).toBeVisible();
   await expect(page.getByText('pilot-1 (192.0.2.10)')).toBeVisible();
+  await page.getByRole('button', { name: 'Chart', exact: true }).click();
+  await expect(page.locator('.monitoring-latency-sample.missing')).toHaveCount(1);
+  await expect(page.locator('.monitoring-latency-sample.missing span')).toHaveCount(0);
+  await expect(page.locator('.monitoring-latency-sample.zero')).toHaveCount(1);
+  await page.getByLabel('Filter monitoring jobs').selectOption('running');
+  await expect(page.getByText('No matching monitoring jobs recorded.')).toBeVisible();
+  await page.getByLabel('Filter monitoring jobs').selectOption('failed');
+  await expect(page.getByText('max_attempts_exceeded')).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Network Agents' }).click();
   await expect(page.getByText('3/3')).toBeVisible();

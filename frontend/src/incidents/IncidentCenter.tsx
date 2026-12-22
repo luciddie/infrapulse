@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCircle2, CircleAlert, History, Network, RefreshCw, ShieldAlert } from 'lucide-react';
 
 type IncidentRow = {
@@ -77,6 +77,11 @@ type NotificationRecord = {
   dry_run?: boolean;
 };
 
+function recordedTime(value: string | null | undefined) {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : '—';
+}
+
 export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision: number }) {
   const [incidents, setIncidents] = useState<IncidentRow[]>([]);
   const [serviceIncidents, setServiceIncidents] = useState<ServiceIncidentRow[]>([]);
@@ -91,6 +96,9 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
   const [noteInput, setNoteInput] = useState('');
   const [selectedHistoryId, setSelectedHistoryId] = useState<number | null>(null);
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
+  const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const historyRequest = useRef(0);
+  const [actionPending, setActionPending] = useState<number | null>(null);
   const [localRev, setLocalRev] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -129,29 +137,25 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
       .then(([incData, sumData, corrData, svcData, chData, histData]) => {
         if (c.signal.aborted) return;
         setIncidents(Array.isArray(incData.incidents) ? (incData.incidents as IncidentRow[]) : []);
-        setSummary(sumData as IncidentSummary | null);
+        setSummary(typeof sumData?.open_incidents === 'number' ? sumData as IncidentSummary : null);
         setCorrelated(Array.isArray(corrData?.groups) ? (corrData.groups as CorrelatedGroup[]) : []);
         setServiceIncidents(Array.isArray(svcData?.incidents) ? (svcData.incidents as ServiceIncidentRow[]) : []);
         setChannels(Array.isArray(chData?.channels) ? (chData.channels as NotificationChannel[]) : []);
         setNotifications(Array.isArray(histData?.notifications) ? (histData.notifications as NotificationRecord[]) : []);
       })
       .catch((err) => {
-        if (!c.signal.aborted) setError(err instanceof Error ? err.message : 'Failed to load incidents');
+        if (!c.signal.aborted) { setError(err instanceof Error ? err.message : 'Failed to load incidents'); setSummary(null); setIncidents([]); }
       })
       .finally(() => {
         if (!c.signal.aborted) setBusy(false);
       });
 
-    const visibleIncidents = incidents.filter((inc) => {
-    if (statusFilter !== 'all' && inc.status !== statusFilter) return false;
-    if (severityFilter !== 'all' && (inc.severity ?? 'warning') !== severityFilter) return false;
-    return true;
-  });
-
   return () => c.abort();
   }, [apiKey, revision, localRev, statusFilter, severityFilter, search]);
 
   async function runOperatorAction(id: number, action: 'acknowledge' | 'resolve') {
+    if (actionPending !== null) return;
+    setActionPending(id);
     setError('');
     setNotice('');
     try {
@@ -169,21 +173,26 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Operator action failed');
-    }
+    } finally { setActionPending(null); }
   }
 
   async function loadHistory(id: number) {
+    const requestId = ++historyRequest.current;
     setSelectedHistoryId(id);
+    setHistoryEntries([]);
+    setHistoryState('loading');
     try {
       const resp = await fetch(`/api/incidents/${id}/history`, {
         headers: apiKey ? { 'X-API-Key': apiKey } : {},
         cache: 'no-store',
       });
-      if (!resp.ok) return;
+      if (!resp.ok) throw new Error('History unavailable');
       const data = await resp.json();
-      setHistoryEntries(Array.isArray(data.history) ? (data.history as HistoryEntry[]) : []);
+      if (requestId !== historyRequest.current) return;
+      setHistoryEntries(Array.isArray(data.history) ? data.history as HistoryEntry[] : []);
+      setHistoryState('ready');
     } catch {
-      setHistoryEntries([]);
+      if (requestId === historyRequest.current) setHistoryState('error');
     }
   }
 
@@ -231,7 +240,7 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             <CircleAlert size={22} />
           </div>
           <div>
-            <strong>{summary?.open_incidents ?? incidents.filter((i) => i.status === 'open').length}</strong>
+            <strong>{summary?.open_incidents ?? '—'}</strong>
             <span>Open incidents</span>
             <small>Active device faults</small>
           </div>
@@ -241,9 +250,9 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             <ShieldAlert size={22} />
           </div>
           <div>
-            <strong>{summary?.critical_open ?? incidents.filter((i) => i.status === 'open' && i.severity === 'critical').length}</strong>
+            <strong>{summary?.critical_open ?? '—'}</strong>
             <span>Critical open</span>
-            <small>Core infrastructure</small>
+            <small>Critical device faults</small>
           </div>
         </article>
         <article className="metric panel">
@@ -251,9 +260,9 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             <CheckCircle2 size={22} />
           </div>
           <div>
-            <strong>{summary?.acknowledged_open ?? incidents.filter((i) => i.status === 'open' && i.acknowledged_at).length}</strong>
+            <strong>{summary?.acknowledged_open ?? '—'}</strong>
             <span>Acknowledged</span>
-            <small>Operator assigned</small>
+            <small>Operator acknowledged</small>
           </div>
         </article>
         <article className="metric panel">
@@ -261,7 +270,7 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             <CheckCircle2 size={22} />
           </div>
           <div>
-            <strong>{summary?.resolved_incidents ?? incidents.filter((i) => i.status === 'resolved').length}</strong>
+            <strong>{summary?.resolved_incidents ?? '—'}</strong>
             <span>Resolved</span>
             <small>Historical total</small>
           </div>
@@ -271,13 +280,14 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             <Bell size={22} />
           </div>
           <div>
-            <strong>{summary?.suppressed_open ?? 0}</strong>
+            <strong>{summary?.suppressed_open ?? '—'}</strong>
             <span>Maintenance</span>
             <small>Suppressed alerts</small>
           </div>
         </article>
       </div>
 
+      {!summary && !busy && <p className="muted incident-summary-status">Incident totals unavailable.</p>}
       {error && (
         <p role="alert" className="notice">
           {error}
@@ -289,7 +299,7 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
         </p>
       )}
 
-      <div className="panel inventory-tools" style={{ marginTop: 16 }}>
+      <div className="panel inventory-tools incident-filter-panel"><div className="incident-filter-header"><h2>Incident filters</h2><button type="button" onClick={() => {setStatusFilter('all');setSeverityFilter('all');setSearch('')}}>Reset filters</button></div>
         <label>
           Status
           <select aria-label="Filter incidents" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -328,7 +338,7 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
             <h2>Device Incidents ({visibleIncidents.length})</h2>
             <p>Deduplicated availability incidents with operator workflow</p>
           </div>
-          <label style={{ minWidth: 260 }}>
+          <label className="incident-operator-note">
             <small style={{ marginBottom: 4 }}>Operator note (for Ack / Resolve)</small>
             <input
               aria-label="Operator note"
@@ -342,7 +352,7 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
         {busy && visibleIncidents.length === 0 ? (
           <p role="status">Loading incidents...</p>
         ) : visibleIncidents.length === 0 ? (
-          <p className="empty">No matching incidents recorded.</p>
+          <p className="empty">{error ? 'Incident records unavailable.' : 'No matching incidents recorded.'}</p>
         ) : (
           <div className="table-scroll">
             <table>
@@ -363,13 +373,13 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
                   <tr key={inc.id}>
                     <td>#{inc.id}</td>
                     <td>
-                      {inc.hostname ? `${inc.hostname} (${inc.ip_address ?? inc.device_id})` : inc.ip_address ?? `Device #${inc.device_id}`}
+                      <strong>{inc.hostname || inc.ip_address || `Device #${inc.device_id}`}</strong>{inc.hostname && <small>{inc.ip_address ?? `Device #${inc.device_id}`}</small>}
                     </td>
                     <td>
                       <span
                         className={
                           'status-pill ' +
-                          (inc.severity === 'critical' ? 'offline' : 'unknown')
+                          (inc.severity === 'critical' ? 'offline' : inc.severity === 'warning' ? 'severity-warning' : 'unknown')
                         }
                       >
                         {inc.severity ?? 'warning'}
@@ -386,16 +396,16 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
                       {inc.acknowledged_by ? `${inc.acknowledged_by}` : '-'}
                       {inc.operator_notes ? ` — ${inc.operator_notes}` : ''}
                     </td>
-                    <td>{new Date(inc.started_at).toLocaleString()}</td>
+                    <td>{recordedTime(inc.started_at)}</td>
                     <td>
                       <div className="table-actions">
                         {inc.status === 'open' && !inc.acknowledged_at && (
-                          <button type="button" onClick={() => void runOperatorAction(inc.id, 'acknowledge')}>
+                          <button type="button" disabled={actionPending !== null} onClick={() => void runOperatorAction(inc.id, 'acknowledge')}>
                             Acknowledge
                           </button>
                         )}
                         {inc.status === 'open' && (
-                          <button type="button" onClick={() => void runOperatorAction(inc.id, 'resolve')}>
+                          <button type="button" disabled={actionPending !== null} onClick={() => void runOperatorAction(inc.id, 'resolve')}>
                             Resolve
                           </button>
                         )}
@@ -419,18 +429,18 @@ export function IncidentCenter({ apiKey, revision }: { apiKey: string; revision:
               <h2>Incident #{selectedHistoryId} Audit History</h2>
               <p>Recorded state transitions and operator actions</p>
             </div>
-            <button type="button" onClick={() => setSelectedHistoryId(null)}>
+            <button type="button" onClick={() => { historyRequest.current++; setSelectedHistoryId(null); }}>
               Close
             </button>
           </div>
-          {historyEntries.length === 0 ? (
+          {historyState === 'loading' ? <p role="status">Loading incident history…</p> : historyState === 'error' ? <p role="alert" className="notice">Incident history unavailable.</p> : historyEntries.length === 0 ? (
             <p className="empty">No history entries recorded for this incident.</p>
           ) : (
             <div className="session-list">
               {historyEntries.map((h) => (
                 <div key={h.id} className="audit-entry">
                   <strong>{h.action}</strong> · {h.actor ?? 'system'}
-                  <small>{new Date(h.created_at).toLocaleString()}</small>
+                  <small>{recordedTime(h.created_at)}</small>
                   {h.details && <p>{h.details}</p>}
                 </div>
               ))}

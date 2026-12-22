@@ -127,7 +127,7 @@ test('server inventory queries paginate beyond 500 records',async({page})=>{
  await expect(page.locator('.device-grid .device').first()).toContainText('lab-device-550');
  await page.locator('.device-grid .device').first().click();
  await page.getByRole('button',{name:'View health history'}).click();
- await expect(page.locator('select')).toHaveValue('550');
+ await expect(page.getByLabel('Device for health history')).toHaveValue('550');
  await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
  await page.setViewportSize({width:390,height:844});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -155,7 +155,7 @@ test('device inspector opens recorded health data and latency chart',async({page
  await page.getByRole('navigation').getByRole('button',{name:'Devices',exact:true}).click();
  await page.getByRole('button',{name:/lab-router/}).click();
  await page.getByRole('button',{name:'View health history'}).click();
- await expect(page.locator('select')).toHaveValue('1');
+ await expect(page.getByLabel('Device for health history')).toHaveValue('1');
  await expect(page.getByText('Recorded online checks: 1 / 2 (50.0%)',{exact:false})).toBeVisible();
  await expect(page.getByText('Mean measured latency: 12.0 ms',{exact:false})).toBeVisible();
  await expect(page.getByRole('img',{name:'Latency per recorded check, oldest to newest'})).toBeVisible();
@@ -169,6 +169,11 @@ test('incident filters distinguish open and resolved records',async({page})=>{
  await page.getByLabel('Filter incidents').selectOption('resolved');
  await expect(page.getByRole('cell',{name:'lab-resolved'})).toBeVisible();
  await expect(page.getByRole('cell',{name:'lab-open'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Reset filters',exact:true}).click();
+ await expect(page.getByRole('cell',{name:'lab-open'})).toBeVisible();
+ await page.route('**/api/incidents/1/history',r=>r.fulfill({status:503}));
+ await page.getByRole('row',{name:/lab-open/}).getByRole('button',{name:'History'}).click();
+ await expect(page.getByText('Incident history unavailable.')).toBeVisible();
 });
 
 
