@@ -33,6 +33,7 @@ def clean_database():
             "network_profiles, device_audit, service_incidents, "
             "service_checks, services, incident_history, incidents, "
             "scan_results, health_checks, scans, "
+            "notification_delivery_history, notification_outbox, notification_rules, notification_channels, "
             "infrastructure_changes, devices, user_site_scopes, sites RESTART IDENTITY"
         ))
 

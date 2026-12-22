@@ -3,6 +3,7 @@ import { Bell, Building2, Check, FileText, Network, Phone, RefreshCw, Router, Se
 import { MikroTikPanel } from '../integrations/MikroTikPanel';
 import { SwitchCollectorsPanel } from '../integrations/SwitchCollectorsPanel';
 import { IntegrationCenterPanel } from '../integrations/IntegrationCenterPanel';
+import { NotificationRulesPanel } from '../notifications/NotificationRulesPanel';
 
 type RoomDevice = {
   id: number;
@@ -727,6 +728,8 @@ export function IntegrationsPage({ apiKey, revision }: { apiKey: string; revisio
             </table>
           </div>
         </section>
+
+        <NotificationRulesPanel apiKey={apiKey} revision={revision} />
       </div>
     </section>
   );

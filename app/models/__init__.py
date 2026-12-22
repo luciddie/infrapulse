@@ -39,3 +39,9 @@ from app.models.dashboard import DashboardLayout
 from app.models.report_schedule import ReportSchedule, ReportRun
 from app.models.site import Site, UserSiteScope
 from app.models.infrastructure_change import InfrastructureChange
+from app.models.notification_engine import (
+    NotificationChannel,
+    NotificationDeliveryHistory,
+    NotificationOutbox,
+    NotificationRule,
+)
