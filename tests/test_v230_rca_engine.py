@@ -385,6 +385,9 @@ def test_nginx_uvicorn_keepalive_alignment_and_idle_connection():
     assert m_uv is not None, "Dockerfile must configure --timeout-keep-alive"
     uv_keepalive = int(m_uv.group(1))
 
+    m_wh = re.search(r"--timeout-worker-healthcheck\s+\$\{UVICORN_WORKER_HEALTHCHECK_TIMEOUT:-(\d+)\}", dockerfile_text)
+    assert m_wh is not None and int(m_wh.group(1)) >= 15, "Dockerfile must configure --timeout-worker-healthcheck >= 15"
+
     m_ng = re.search(r"keepalive_timeout\s+(\d+)s;", nginx_text)
     assert m_ng is not None, "frontend/nginx.conf must configure upstream keepalive_timeout"
     ng_keepalive = int(m_ng.group(1))
@@ -627,6 +630,9 @@ def test_nginx_uvicorn_keepalive_alignment_and_idle_connection():
     m_uv = re.search(r"--timeout-keep-alive\s+\$\{UVICORN_KEEPALIVE_TIMEOUT:-(\d+)\}", dockerfile_text)
     assert m_uv is not None, "Dockerfile must configure --timeout-keep-alive"
     uv_keepalive = int(m_uv.group(1))
+
+    m_wh = re.search(r"--timeout-worker-healthcheck\s+\$\{UVICORN_WORKER_HEALTHCHECK_TIMEOUT:-(\d+)\}", dockerfile_text)
+    assert m_wh is not None and int(m_wh.group(1)) >= 15, "Dockerfile must configure --timeout-worker-healthcheck >= 15"
 
     m_ng = re.search(r"keepalive_timeout\s+(\d+)s;", nginx_text)
     assert m_ng is not None, "frontend/nginx.conf must configure upstream keepalive_timeout"

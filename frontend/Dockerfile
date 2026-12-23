@@ -10,7 +10,8 @@ FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28
 USER root
 RUN apk del --no-network nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt \
     && apk add --no-cache 'nginx>=1.30.8-r1' \
-    && apk upgrade --no-cache
+    && apk upgrade --no-cache \
+    && sed -i 's/worker_processes  auto;/worker_processes  4;/' /etc/nginx/nginx.conf
 USER 101
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/dist/ /usr/share/nginx/html/

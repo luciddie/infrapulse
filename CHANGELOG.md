@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0-rc.6 - Worker Healthcheck, Pool Connect Timeout & Keepalive Rebalancing
+
+- **Uvicorn Worker Healthcheck & DB Connect Timeout** (`Dockerfile`, `app/database.py`): increased Uvicorn `--timeout-worker-healthcheck` from default 5s to `30s` (`UVICORN_WORKER_HEALTHCHECK_TIMEOUT`) to prevent false-positive `SIGKILL` worker restarts under sustained 50-user load, and increased PostgreSQL `connect_timeout` from `3s` to `10s` to survive PostgreSQL checkpoints without `ConnectionTimeout` 500s.
+- **Nginx Worker & Keepalive Pool Rebalancing** (`frontend/Dockerfile`, `frontend/nginx.conf`): capped `worker_processes` to `4` (down from 16 `auto`) with `keepalive 16`, `keepalive_timeout 30s`, and `keepalive_requests 500` so total upstream sockets stay bounded (`<= 64`) and rebalance evenly across backend Uvicorn workers.
+
 ## 2.3.0-rc.5 - Nginx & Uvicorn Keepalive Alignment
 
 - **Proxy & Upstream Keepalive Alignment** (`frontend/nginx.conf`, `Dockerfile`): added `upstream backend_app` with `resolve`, `keepalive 64`, `keepalive_timeout 60s`, `proxy_http_version 1.1`, and `Connection ""` across API proxy locations, and set Uvicorn `--timeout-keep-alive ${UVICORN_KEEPALIVE_TIMEOUT:-75}` (`75s > 60s`) with aligned `proxy_connect_timeout`/`proxy_send_timeout`/`proxy_read_timeout` to eliminate idle-socket close races and `502` errors under sustained concurrency.
