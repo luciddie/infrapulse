@@ -36,7 +36,12 @@ STALE_THRESHOLD_SECONDS = 900  # 15 minutes
 _SLA_CACHE_LOCK = threading.Lock()
 _SLA_CACHE: dict[tuple, tuple[float, dict]] = {}
 _SLA_INFLIGHT: dict[tuple, threading.Lock] = {}
-_SLA_CACHE_TTL_SEC = 5.0
+_SLA_CACHE_TTL_SEC = 3.0
+
+
+def invalidate_sla_cache() -> None:
+    with _SLA_CACHE_LOCK:
+        _SLA_CACHE.clear()
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -113,6 +118,8 @@ def compute_sla_analytics(
     end_at: datetime | None = None,
     sla_target_pct: float = 99.9,
     group_id: int | None = None,
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
     q: str | None = None,
     limit: int = 100,
     offset: int = 0,
@@ -125,7 +132,16 @@ def compute_sla_analytics(
         and now is None
         and not os.environ.get("PYTEST_CURRENT_TEST")
     )
-    cache_key = (window, sla_target_pct, group_id, (q or "").strip().lower(), limit, offset)
+    cache_key = (
+        window,
+        sla_target_pct,
+        group_id,
+        site_id,
+        tuple(sorted(allowed_site_ids)) if allowed_site_ids is not None else None,
+        (q or "").strip().lower(),
+        limit,
+        offset,
+    )
     inflight_lock: threading.Lock | None = None
     if use_cache:
         now_mono = time.monotonic()
@@ -133,6 +149,10 @@ def compute_sla_analytics(
             hit = _SLA_CACHE.get(cache_key)
             if hit is not None and (now_mono - hit[0]) < _SLA_CACHE_TTL_SEC:
                 return hit[1]
+            if len(_SLA_INFLIGHT) >= 256:
+                stale_keys = [k for k, lk in _SLA_INFLIGHT.items() if not lk.locked() and k != cache_key]
+                for k in stale_keys[:128]:
+                    _SLA_INFLIGHT.pop(k, None)
             inflight_lock = _SLA_INFLIGHT.setdefault(cache_key, threading.Lock())
         inflight_lock.acquire()
         try:
@@ -148,6 +168,8 @@ def compute_sla_analytics(
                 end_at=end_at,
                 sla_target_pct=sla_target_pct,
                 group_id=group_id,
+                site_id=site_id,
+                allowed_site_ids=allowed_site_ids,
                 q=q,
                 limit=limit,
                 offset=offset,
@@ -163,6 +185,8 @@ def compute_sla_analytics(
         end_at=end_at,
         sla_target_pct=sla_target_pct,
         group_id=group_id,
+        site_id=site_id,
+        allowed_site_ids=allowed_site_ids,
         q=q,
         limit=limit,
         offset=offset,
@@ -179,6 +203,8 @@ def _compute_sla_analytics_uncached(
     end_at: datetime | None = None,
     sla_target_pct: float = 99.9,
     group_id: int | None = None,
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
     q: str | None = None,
     limit: int = 100,
     offset: int = 0,
@@ -192,6 +218,13 @@ def _compute_sla_analytics_uncached(
     window_seconds = max(1.0, (w_end - w_start).total_seconds())
 
     device_stmt = select(Device)
+    if site_id is not None:
+        device_stmt = device_stmt.where(Device.site_id == site_id)
+    if allowed_site_ids is not None:
+        if not allowed_site_ids:
+            device_stmt = device_stmt.where(Device.id == -1)
+        else:
+            device_stmt = device_stmt.where(Device.site_id.in_(allowed_site_ids))
     if group_id is not None:
         device_stmt = device_stmt.join(
             DeviceGroupMember, DeviceGroupMember.device_id == Device.id

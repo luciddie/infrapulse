@@ -44,7 +44,12 @@ def _is_infra(dev: Device) -> bool:
 _TOPOLOGY_CACHE_LOCK = threading.Lock()
 _TOPOLOGY_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _TOPOLOGY_INFLIGHT: dict[tuple[Any, ...], threading.Lock] = {}
-_TOPOLOGY_CACHE_TTL_SEC = 10.0
+_TOPOLOGY_CACHE_TTL_SEC = 3.0
+
+
+def invalidate_topology_cache() -> None:
+    with _TOPOLOGY_CACHE_LOCK:
+        _TOPOLOGY_CACHE.clear()
 
 
 def build_layered_topology(
@@ -81,6 +86,10 @@ def build_layered_topology(
             hit = _TOPOLOGY_CACHE.get(cache_key)
             if hit is not None and (now_mono - hit[0]) < _TOPOLOGY_CACHE_TTL_SEC:
                 return hit[1]
+            if len(_TOPOLOGY_INFLIGHT) >= 256:
+                stale_keys = [k for k, lk in _TOPOLOGY_INFLIGHT.items() if not lk.locked() and k != cache_key]
+                for k in stale_keys[:128]:
+                    _TOPOLOGY_INFLIGHT.pop(k, None)
             inflight_lock = _TOPOLOGY_INFLIGHT.setdefault(cache_key, threading.Lock())
         inflight_lock.acquire()
         try:

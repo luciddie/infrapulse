@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0-rc.4 - Cache RBAC Integrity, Pool Guard & Soak Stability
+
+- **SLA Cache Site/RBAC Integrity** (`app/services/sla_analytics.py`, `app/api/analytics.py`): moved `site_id` and `allowed_site_ids` filtering into SQL inside `compute_sla_analytics()` and included them in `_SLA_CACHE` keys, eliminating in-place mutation of shared cached responses across concurrent users.
+- **Cache Bounds & Invalidation** (`app/services/rca_engine.py`, `app/services/advanced_topology.py`, `app/services/sla_analytics.py`): bounded `*_INFLIGHT` lock dictionaries against unbounded query-key growth, reduced TTL to 3.0s for faster cross-worker convergence, and exposed explicit cache invalidators.
+- **Crash Observability & Pool Guard** (`Dockerfile`): enabled `PYTHONFAULTHANDLER=1` for native crash diagnostics and aligned `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` sizing for multi-worker PostgreSQL deployments.
+- **Regression Coverage** (`tests/test_v230_rca_engine.py`): added tests for SLA cache Site/RBAC isolation without mutation and `NotificationOutbox` recovery after worker crash mid-delivery.
+
 ## 2.3.0-rc.3 - Performance Optimization & Soak Readiness
 
 - **RCA & Advanced Topology Optimization** (`app/services/rca_engine.py`, `app/services/advanced_topology.py`): replaced full ORM `Device`/`NetworkInterface` hydration with lightweight column projections, eliminated large `IN (dev_ids)` lists via `JOIN Device` + site filters, passed `now` through `build_layered_topology` to reuse cached RCA evaluations, and added bounded Site/RBAC-isolated TTL caching with single-flight protection against cache-miss stampedes.
