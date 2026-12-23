@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0-rc.5 - Nginx & Uvicorn Keepalive Alignment
+
+- **Proxy & Upstream Keepalive Alignment** (`frontend/nginx.conf`, `Dockerfile`): added `upstream backend_app` with `resolve`, `keepalive 64`, `keepalive_timeout 60s`, `proxy_http_version 1.1`, and `Connection ""` across API proxy locations, and set Uvicorn `--timeout-keep-alive ${UVICORN_KEEPALIVE_TIMEOUT:-75}` (`75s > 60s`) with aligned `proxy_connect_timeout`/`proxy_send_timeout`/`proxy_read_timeout` to eliminate idle-socket close races and `502` errors under sustained concurrency.
+- **Regression Coverage** (`tests/test_v230_rca_engine.py`): added `test_nginx_uvicorn_keepalive_alignment_and_idle_connection` verifying config invariants and live idle HTTP/1.1 connection reuse.
+
 ## 2.3.0-rc.4 - Cache RBAC Integrity, Pool Guard & Soak Stability
 
 - **SLA Cache Site/RBAC Integrity** (`app/services/sla_analytics.py`, `app/api/analytics.py`): moved `site_id` and `allowed_site_ids` filtering into SQL inside `compute_sla_analytics()` and included them in `_SLA_CACHE` keys, eliminating in-place mutation of shared cached responses across concurrent users.
