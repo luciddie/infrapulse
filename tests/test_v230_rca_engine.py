@@ -215,6 +215,157 @@ def test_rca_and_topology_cache_site_rbac_isolation(clean_database, monkeypatch)
     rca_engine._RCA_CACHE.clear()
     advanced_topology._TOPOLOGY_CACHE.clear()
 
+
+def test_sla_cache_site_rbac_isolation_and_no_mutation(clean_database, monkeypatch):
+    """SLA cache must isolate site_id and allowed_site_ids without mutating shared cached results."""
+    from app.services import sla_analytics
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    sla_analytics.invalidate_sla_cache()
+
+    with SessionLocal() as db:
+        s1 = Site(code=f"sla1-{uuid4().hex[:6]}", name="SLA Site 1")
+        s2 = Site(code=f"sla2-{uuid4().hex[:6]}", name="SLA Site 2")
+        db.add_all([s1, s2])
+        db.flush()
+        d1 = _mk_device(db, site_id=s1.id, ip="10.41.0.1", hostname="sla-dev-1", category="switch", status="online")
+        d2 = _mk_device(db, site_id=s2.id, ip="10.42.0.1", hostname="sla-dev-2", category="switch", status="online")
+        db.commit()
+        s1_id, s2_id = s1.id, s2.id
+        d1_id, d2_id = d1.id, d2.id
+
+        r_s1 = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s1_id})
+        r_s2 = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s2_id})
+        r_all = sla_analytics.compute_sla_analytics(db, allowed_site_ids=None)
+        r_none = sla_analytics.compute_sla_analytics(db, allowed_site_ids=set())
+
+        assert [d["device_id"] for d in r_s1["devices"]] == [d1_id]
+        assert [d["device_id"] for d in r_s2["devices"]] == [d2_id]
+        assert {d["device_id"] for d in r_all["devices"]} >= {d1_id, d2_id}
+        assert r_none["devices"] == []
+
+        # Repeat with changed access rights ({s1_id, s2_id} -> {s1_id})
+        r_both = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s1_id, s2_id})
+        r_narrowed = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s1_id})
+        assert {d["device_id"] for d in r_both["devices"]} == {d1_id, d2_id}
+        assert [d["device_id"] for d in r_narrowed["devices"]] == [d1_id]
+
+    sla_analytics.invalidate_sla_cache()
+
+
+def test_notification_outbox_recovery_after_worker_crash(clean_database):
+    """NotificationOutbox items must recover without loss after worker crash mid-delivery."""
+    from datetime import timedelta
+    from app.models.notification_engine import NotificationDeliveryHistory
+    from app.services.notification_engine import claim_and_process_outbox_batch
+
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        site = Site(code=f"crash-{uuid4().hex[:6]}", name="Crash Recovery Site")
+        db.add(site)
+        db.flush()
+        ch = NotificationChannel(
+            site_id=site.id,
+            name="Recovery Webhook",
+            channel_type="webhook",
+            enabled=True,
+            config_json={"url": "https://example.invalid/hook"},
+        )
+        db.add(ch)
+        db.flush()
+        rule = NotificationRule(
+            site_id=site.id,
+            name="Recovery Rule",
+            enabled=True,
+            event_types_json=["RCA_ROOT_CAUSE_DETECTED"],
+            min_severity="warning",
+            condition_json={},
+            cooldown_seconds=60,
+            channel_ids_json=[ch.id],
+        )
+        db.add(rule)
+        db.flush()
+
+        item_rollback = NotificationOutbox(
+            site_id=site.id,
+            rule_id=rule.id,
+            channel_id=ch.id,
+            event_type="RCA_ROOT_CAUSE_DETECTED",
+            severity="critical",
+            dedup_key=f"dedup-rb-{uuid4().hex[:6]}",
+            title="Crash rollback",
+            message="Simulated crash rollback body",
+            payload_json={"title": "Crash rollback"},
+            status="pending",
+            next_attempt_at=now - timedelta(seconds=1),
+            attempt_count=0,
+            max_attempts=3,
+        )
+        item_stale_proc = NotificationOutbox(
+            site_id=site.id,
+            rule_id=rule.id,
+            channel_id=ch.id,
+            event_type="RCA_ROOT_CAUSE_DETECTED",
+            severity="critical",
+            dedup_key=f"dedup-st-{uuid4().hex[:6]}",
+            title="Crash stale processing",
+            message="Simulated stale processing body",
+            payload_json={"title": "Crash stale processing"},
+            status="processing",
+            locked_by="dead-worker-1",
+            locked_at=now - timedelta(minutes=10),
+            next_attempt_at=now - timedelta(minutes=10),
+            attempt_count=0,
+            max_attempts=3,
+        )
+        db.add_all([item_rollback, item_stale_proc])
+        db.commit()
+        rb_id, st_id = item_rollback.id, item_stale_proc.id
+
+    def crashing_sender(cfg, secrets, outbox):
+        raise RuntimeError("Simulated hard worker crash")
+
+    # Worker 1 crashes mid-batch and transaction rolls back
+    with SessionLocal() as db1:
+        try:
+            claim_and_process_outbox_batch(
+                db1,
+                worker_id="worker-1",
+                senders={"webhook": crashing_sender},
+                now=now,
+            )
+            raise AssertionError("Expected simulated crash")
+        except AssertionError:
+            db1.rollback()
+
+    # Worker 2 recovers both rolled-back pending and stale-processing items
+    delivered: list[int] = []
+
+    def ok_sender(cfg, secrets, outbox):
+        delivered.append(outbox.id)
+        return 200, "ok"
+
+    with SessionLocal() as db2:
+        res = claim_and_process_outbox_batch(
+            db2,
+            worker_id="worker-2",
+            senders={"webhook": ok_sender},
+            now=now,
+        )
+        db2.commit()
+        assert res["claimed"] == 2
+        assert res["sent"] == 2
+        assert set(delivered) == {rb_id, st_id}
+
+    with SessionLocal() as db3:
+        rows = db3.query(NotificationOutbox).filter(NotificationOutbox.id.in_([rb_id, st_id])).all()
+        assert all(r.status == "sent" for r in rows)
+        hist_cnt = db3.query(NotificationDeliveryHistory).filter(
+            NotificationDeliveryHistory.outbox_id.in_([rb_id, st_id]),
+            NotificationDeliveryHistory.status == "sent",
+        ).count()
+        assert hist_cnt == 2
+
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         s1 = Site(code=f"cs1-{uuid4().hex[:6]}", name="Cache Site A")
@@ -242,3 +393,154 @@ def test_rca_and_topology_cache_site_rbac_isolation(clean_database, monkeypatch)
 
     rca_engine._RCA_CACHE.clear()
     advanced_topology._TOPOLOGY_CACHE.clear()
+
+
+def test_sla_cache_site_rbac_isolation_and_no_mutation(clean_database, monkeypatch):
+    """SLA cache must isolate site_id and allowed_site_ids without mutating shared cached results."""
+    from app.services import sla_analytics
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    sla_analytics.invalidate_sla_cache()
+
+    with SessionLocal() as db:
+        s1 = Site(code=f"sla1-{uuid4().hex[:6]}", name="SLA Site 1")
+        s2 = Site(code=f"sla2-{uuid4().hex[:6]}", name="SLA Site 2")
+        db.add_all([s1, s2])
+        db.flush()
+        d1 = _mk_device(db, site_id=s1.id, ip="10.41.0.1", hostname="sla-dev-1", category="switch", status="online")
+        d2 = _mk_device(db, site_id=s2.id, ip="10.42.0.1", hostname="sla-dev-2", category="switch", status="online")
+        db.commit()
+        s1_id, s2_id = s1.id, s2.id
+        d1_id, d2_id = d1.id, d2.id
+
+        r_s1 = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s1_id})
+        r_s2 = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s2_id})
+        r_all = sla_analytics.compute_sla_analytics(db, allowed_site_ids=None)
+        r_none = sla_analytics.compute_sla_analytics(db, allowed_site_ids=set())
+
+        assert [d["device_id"] for d in r_s1["devices"]] == [d1_id]
+        assert [d["device_id"] for d in r_s2["devices"]] == [d2_id]
+        assert {d["device_id"] for d in r_all["devices"]} >= {d1_id, d2_id}
+        assert r_none["devices"] == []
+
+        # Repeat with changed access rights ({s1_id, s2_id} -> {s1_id})
+        r_both = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s1_id, s2_id})
+        r_narrowed = sla_analytics.compute_sla_analytics(db, allowed_site_ids={s1_id})
+        assert {d["device_id"] for d in r_both["devices"]} == {d1_id, d2_id}
+        assert [d["device_id"] for d in r_narrowed["devices"]] == [d1_id]
+
+    sla_analytics.invalidate_sla_cache()
+
+
+def test_notification_outbox_recovery_after_worker_crash(clean_database):
+    """NotificationOutbox items must recover without loss after worker crash mid-delivery."""
+    from datetime import timedelta
+    from app.models.notification_engine import NotificationDeliveryHistory
+    from app.services.notification_engine import claim_and_process_outbox_batch
+
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        site = Site(code=f"crash-{uuid4().hex[:6]}", name="Crash Recovery Site")
+        db.add(site)
+        db.flush()
+        ch = NotificationChannel(
+            site_id=site.id,
+            name="Recovery Webhook",
+            channel_type="webhook",
+            enabled=True,
+            config_json={"url": "https://example.invalid/hook"},
+        )
+        db.add(ch)
+        db.flush()
+        rule = NotificationRule(
+            site_id=site.id,
+            name="Recovery Rule",
+            enabled=True,
+            event_types_json=["RCA_ROOT_CAUSE_DETECTED"],
+            min_severity="warning",
+            condition_json={},
+            cooldown_seconds=60,
+            channel_ids_json=[ch.id],
+        )
+        db.add(rule)
+        db.flush()
+
+        item_rollback = NotificationOutbox(
+            site_id=site.id,
+            rule_id=rule.id,
+            channel_id=ch.id,
+            event_type="RCA_ROOT_CAUSE_DETECTED",
+            severity="critical",
+            dedup_key=f"dedup-rb-{uuid4().hex[:6]}",
+            title="Crash rollback",
+            message="Simulated crash rollback body",
+            payload_json={"title": "Crash rollback"},
+            status="pending",
+            next_attempt_at=now - timedelta(seconds=1),
+            attempt_count=0,
+            max_attempts=3,
+        )
+        item_stale_proc = NotificationOutbox(
+            site_id=site.id,
+            rule_id=rule.id,
+            channel_id=ch.id,
+            event_type="RCA_ROOT_CAUSE_DETECTED",
+            severity="critical",
+            dedup_key=f"dedup-st-{uuid4().hex[:6]}",
+            title="Crash stale processing",
+            message="Simulated stale processing body",
+            payload_json={"title": "Crash stale processing"},
+            status="processing",
+            locked_by="dead-worker-1",
+            locked_at=now - timedelta(minutes=10),
+            next_attempt_at=now - timedelta(minutes=10),
+            attempt_count=0,
+            max_attempts=3,
+        )
+        db.add_all([item_rollback, item_stale_proc])
+        db.commit()
+        rb_id, st_id = item_rollback.id, item_stale_proc.id
+
+    def crashing_sender(cfg, secrets, outbox):
+        raise RuntimeError("Simulated hard worker crash")
+
+    # Worker 1 crashes mid-batch and transaction rolls back
+    with SessionLocal() as db1:
+        try:
+            claim_and_process_outbox_batch(
+                db1,
+                worker_id="worker-1",
+                senders={"webhook": crashing_sender},
+                now=now,
+            )
+            raise AssertionError("Expected simulated crash")
+        except AssertionError:
+            db1.rollback()
+
+    # Worker 2 recovers both rolled-back pending and stale-processing items
+    delivered: list[int] = []
+
+    def ok_sender(cfg, secrets, outbox):
+        delivered.append(outbox.id)
+        return 200, "ok"
+
+    with SessionLocal() as db2:
+        res = claim_and_process_outbox_batch(
+            db2,
+            worker_id="worker-2",
+            senders={"webhook": ok_sender},
+            now=now,
+        )
+        db2.commit()
+        assert res["claimed"] == 2
+        assert res["sent"] == 2
+        assert set(delivered) == {rb_id, st_id}
+
+    with SessionLocal() as db3:
+        rows = db3.query(NotificationOutbox).filter(NotificationOutbox.id.in_([rb_id, st_id])).all()
+        assert all(r.status == "sent" for r in rows)
+        hist_cnt = db3.query(NotificationDeliveryHistory).filter(
+            NotificationDeliveryHistory.outbox_id.in_([rb_id, st_id]),
+            NotificationDeliveryHistory.status == "sent",
+        ).count()
+        assert hist_cnt == 2

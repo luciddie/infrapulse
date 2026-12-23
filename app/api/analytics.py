@@ -32,28 +32,19 @@ def get_sla_analytics(
     if site_id is not None:
         ensure_site_access(request, db, site_id)
     try:
-        res = compute_sla_analytics(
+        return compute_sla_analytics(
             db,
             window=window,
             start_at=start_at,
             end_at=end_at,
             sla_target_pct=sla_target,
             group_id=group_id,
+            site_id=site_id,
+            allowed_site_ids=allowed,
             q=q,
             limit=limit,
             offset=offset,
         )
-        if site_id is not None or allowed is not None:
-            from sqlalchemy import select
-            dev_stmt = select(Device.id)
-            if site_id is not None:
-                dev_stmt = dev_stmt.where(Device.site_id == site_id)
-            if allowed is not None:
-                dev_stmt = dev_stmt.where(Device.site_id.in_(allowed))
-            allowed_dev_ids = set(db.scalars(dev_stmt).all())
-            if isinstance(res.get("devices"), list):
-                res["devices"] = [d for d in res["devices"] if d.get("device_id") in allowed_dev_ids]
-        return res
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

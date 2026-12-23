@@ -52,7 +52,12 @@ def _dev_label(dev: Any) -> str:
 _RCA_CACHE_LOCK = threading.Lock()
 _RCA_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _RCA_INFLIGHT: dict[tuple[Any, ...], threading.Lock] = {}
-_RCA_CACHE_TTL_SEC = 10.0
+_RCA_CACHE_TTL_SEC = 3.0
+
+
+def invalidate_rca_cache() -> None:
+    with _RCA_CACHE_LOCK:
+        _RCA_CACHE.clear()
 
 
 def _site_filter(model_site_col, site_id: int | None, allowed_site_ids: set[int] | None):
@@ -88,6 +93,10 @@ def analyze_root_causes(
             hit = _RCA_CACHE.get(cache_key)
             if hit is not None and (now_mono - hit[0]) < _RCA_CACHE_TTL_SEC:
                 return hit[1]
+            if len(_RCA_INFLIGHT) >= 256:
+                stale_keys = [k for k, lk in _RCA_INFLIGHT.items() if not lk.locked() and k != cache_key]
+                for k in stale_keys[:128]:
+                    _RCA_INFLIGHT.pop(k, None)
             inflight_lock = _RCA_INFLIGHT.setdefault(cache_key, threading.Lock())
         inflight_lock.acquire()
         try:
