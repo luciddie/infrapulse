@@ -386,15 +386,12 @@ def test_nginx_uvicorn_keepalive_alignment_and_idle_connection():
     uv_keepalive = int(m_uv.group(1))
 
     m_wh = re.search(r"--timeout-worker-healthcheck\s+\$\{UVICORN_WORKER_HEALTHCHECK_TIMEOUT:-(\d+)\}", dockerfile_text)
-    assert m_wh is not None and int(m_wh.group(1)) >= 15, "Dockerfile must configure --timeout-worker-healthcheck >= 15"
+    assert m_wh is not None and int(m_wh.group(1)) >= 60, "Dockerfile must configure --timeout-worker-healthcheck >= 60"
 
-    m_ng = re.search(r"keepalive_timeout\s+(\d+)s;", nginx_text)
-    assert m_ng is not None, "frontend/nginx.conf must configure upstream keepalive_timeout"
-    ng_keepalive = int(m_ng.group(1))
-
-    assert uv_keepalive > ng_keepalive, f"Uvicorn keepalive ({uv_keepalive}s) must exceed Nginx ({ng_keepalive}s)"
+    assert uv_keepalive >= 75, f"Uvicorn keepalive ({uv_keepalive}s) must be >= 75s"
     assert "proxy_http_version 1.1;" in nginx_text
-    assert 'proxy_set_header Connection "";' in nginx_text
+    assert 'proxy_set_header Connection "close";' in nginx_text
+    assert "keepalive " not in nginx_text, "Sticky upstream keepalive unbalances multi-worker Uvicorn"
 
     # Live idle-connection reuse test against uvicorn subprocess
     with socket.socket() as s:
@@ -632,15 +629,12 @@ def test_nginx_uvicorn_keepalive_alignment_and_idle_connection():
     uv_keepalive = int(m_uv.group(1))
 
     m_wh = re.search(r"--timeout-worker-healthcheck\s+\$\{UVICORN_WORKER_HEALTHCHECK_TIMEOUT:-(\d+)\}", dockerfile_text)
-    assert m_wh is not None and int(m_wh.group(1)) >= 15, "Dockerfile must configure --timeout-worker-healthcheck >= 15"
+    assert m_wh is not None and int(m_wh.group(1)) >= 60, "Dockerfile must configure --timeout-worker-healthcheck >= 60"
 
-    m_ng = re.search(r"keepalive_timeout\s+(\d+)s;", nginx_text)
-    assert m_ng is not None, "frontend/nginx.conf must configure upstream keepalive_timeout"
-    ng_keepalive = int(m_ng.group(1))
-
-    assert uv_keepalive > ng_keepalive, f"Uvicorn keepalive ({uv_keepalive}s) must exceed Nginx ({ng_keepalive}s)"
+    assert uv_keepalive >= 75, f"Uvicorn keepalive ({uv_keepalive}s) must be >= 75s"
     assert "proxy_http_version 1.1;" in nginx_text
-    assert 'proxy_set_header Connection "";' in nginx_text
+    assert 'proxy_set_header Connection "close";' in nginx_text
+    assert "keepalive " not in nginx_text, "Sticky upstream keepalive unbalances multi-worker Uvicorn"
 
     # Live idle-connection reuse test against uvicorn subprocess
     with socket.socket() as s:

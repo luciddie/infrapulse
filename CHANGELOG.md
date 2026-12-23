@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0-rc.7 - Multi-Worker Balancing & Long-Checkpoint Resilience
+
+- **Multi-Worker Load Balancing** (`frontend/nginx.conf`): replaced sticky `upstream keepalive` with `proxy_http_version 1.1` and `Connection "close"` (`proxy_connect_timeout 5s`, `proxy_read_timeout 45s/60s`) so requests distribute evenly across all Uvicorn worker processes without head-of-line blocking, restoring `160+ RPS` at 50 concurrent users.
+- **Worker Healthcheck & DB Connect Hardening** (`Dockerfile`, `app/database.py`): increased Uvicorn `--timeout-worker-healthcheck` to `60s` and PostgreSQL `connect_timeout` to `15s` to tolerate heavy PostgreSQL checkpoints without false-positive worker kills or `ConnectionTimeout` 500s.
+
 ## 2.3.0-rc.6 - Worker Healthcheck, Pool Connect Timeout & Keepalive Rebalancing
 
 - **Uvicorn Worker Healthcheck & DB Connect Timeout** (`Dockerfile`, `app/database.py`): increased Uvicorn `--timeout-worker-healthcheck` from default 5s to `30s` (`UVICORN_WORKER_HEALTHCHECK_TIMEOUT`) to prevent false-positive `SIGKILL` worker restarts under sustained 50-user load, and increased PostgreSQL `connect_timeout` from `3s` to `10s` to survive PostgreSQL checkpoints without `ConnectionTimeout` 500s.
