@@ -366,6 +366,70 @@ def test_notification_outbox_recovery_after_worker_crash(clean_database):
         ).count()
         assert hist_cnt == 2
 
+
+def test_nginx_uvicorn_keepalive_alignment_and_idle_connection():
+    """Uvicorn keepalive timeout must exceed Nginx upstream keepalive_timeout and survive idle reuse."""
+    import http.client
+    from pathlib import Path
+    import re
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    root = Path(__file__).resolve().parent.parent
+    dockerfile_text = (root / "Dockerfile").read_text(encoding="utf-8")
+    nginx_text = (root / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+
+    m_uv = re.search(r"--timeout-keep-alive\s+\$\{UVICORN_KEEPALIVE_TIMEOUT:-(\d+)\}", dockerfile_text)
+    assert m_uv is not None, "Dockerfile must configure --timeout-keep-alive"
+    uv_keepalive = int(m_uv.group(1))
+
+    m_ng = re.search(r"keepalive_timeout\s+(\d+)s;", nginx_text)
+    assert m_ng is not None, "frontend/nginx.conf must configure upstream keepalive_timeout"
+    ng_keepalive = int(m_ng.group(1))
+
+    assert uv_keepalive > ng_keepalive, f"Uvicorn keepalive ({uv_keepalive}s) must exceed Nginx ({ng_keepalive}s)"
+    assert "proxy_http_version 1.1;" in nginx_text
+    assert 'proxy_set_header Connection "";' in nginx_text
+
+    # Live idle-connection reuse test against uvicorn subprocess
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), "--timeout-keep-alive", "4"],
+        cwd=str(root),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                conn.request("GET", "/health")
+                resp = conn.getresponse()
+                resp.read()
+                if resp.status == 200:
+                    # Keep the same TCP connection idle for 1.5s (< 4s keepalive) and reuse it
+                    time.sleep(1.5)
+                    conn.request("GET", "/health")
+                    resp2 = conn.getresponse()
+                    resp2.read()
+                    assert resp2.status == 200
+                    conn.close()
+                    break
+                conn.close()
+            except Exception:
+                time.sleep(0.2)
+        else:
+            raise AssertionError("Uvicorn test server did not become ready")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         s1 = Site(code=f"cs1-{uuid4().hex[:6]}", name="Cache Site A")
@@ -544,3 +608,67 @@ def test_notification_outbox_recovery_after_worker_crash(clean_database):
             NotificationDeliveryHistory.status == "sent",
         ).count()
         assert hist_cnt == 2
+
+
+def test_nginx_uvicorn_keepalive_alignment_and_idle_connection():
+    """Uvicorn keepalive timeout must exceed Nginx upstream keepalive_timeout and survive idle reuse."""
+    import http.client
+    from pathlib import Path
+    import re
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    root = Path(__file__).resolve().parent.parent
+    dockerfile_text = (root / "Dockerfile").read_text(encoding="utf-8")
+    nginx_text = (root / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+
+    m_uv = re.search(r"--timeout-keep-alive\s+\$\{UVICORN_KEEPALIVE_TIMEOUT:-(\d+)\}", dockerfile_text)
+    assert m_uv is not None, "Dockerfile must configure --timeout-keep-alive"
+    uv_keepalive = int(m_uv.group(1))
+
+    m_ng = re.search(r"keepalive_timeout\s+(\d+)s;", nginx_text)
+    assert m_ng is not None, "frontend/nginx.conf must configure upstream keepalive_timeout"
+    ng_keepalive = int(m_ng.group(1))
+
+    assert uv_keepalive > ng_keepalive, f"Uvicorn keepalive ({uv_keepalive}s) must exceed Nginx ({ng_keepalive}s)"
+    assert "proxy_http_version 1.1;" in nginx_text
+    assert 'proxy_set_header Connection "";' in nginx_text
+
+    # Live idle-connection reuse test against uvicorn subprocess
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), "--timeout-keep-alive", "4"],
+        cwd=str(root),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                conn.request("GET", "/health")
+                resp = conn.getresponse()
+                resp.read()
+                if resp.status == 200:
+                    # Keep the same TCP connection idle for 1.5s (< 4s keepalive) and reuse it
+                    time.sleep(1.5)
+                    conn.request("GET", "/health")
+                    resp2 = conn.getresponse()
+                    resp2.read()
+                    assert resp2.status == 200
+                    conn.close()
+                    break
+                conn.close()
+            except Exception:
+                time.sleep(0.2)
+        else:
+            raise AssertionError("Uvicorn test server did not become ready")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
