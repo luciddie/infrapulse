@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     telegram_enabled: bool = False
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
+    notifications_allow_private_targets: bool = False
 
     @property
     def database_url(self) -> URL:

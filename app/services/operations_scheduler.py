@@ -9,6 +9,7 @@ import threading
 from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import SessionLocal, engine
 from app.integrations.sdk import IntegrationError, get_connector
 from app.models.integration_sdk import IntegrationCollectionRun, IntegrationConnection
@@ -59,24 +60,6 @@ def run_due_report_schedules_once(db: Session, *, now: datetime | None = None) -
     if due:
         db.commit()
     return executed_ids
-
-
-def run_due_notification_outbox_once(
-    db: Session,
-    *,
-    batch_size: int = 20,
-    allow_private_targets: bool = False,
-) -> dict[str, int]:
-    """Process due NotificationOutbox items in background leader tick."""
-    summary = claim_and_process_outbox_batch(
-        db,
-        worker_id="operations-scheduler",
-        batch_size=batch_size,
-        allow_private_targets=allow_private_targets,
-    )
-    if summary.get("claimed", 0) > 0:
-        db.commit()
-    return summary
 
 
 def run_due_integration_schedules_once(db: Session, *, now: datetime | None = None) -> list[int]:
@@ -170,15 +153,16 @@ def run_due_integration_schedules_once(db: Session, *, now: datetime | None = No
 def run_due_notification_outbox_once(
     db: Session,
     *,
-    batch_size: int = 20,
-    allow_private_targets: bool = False,
+    batch_size: int = 50,
+    allow_private_targets: bool | None = None,
 ) -> dict[str, int]:
     """Process due NotificationOutbox items in background leader tick."""
+    allow = settings.notifications_allow_private_targets if allow_private_targets is None else allow_private_targets
     summary = claim_and_process_outbox_batch(
         db,
         worker_id="operations-scheduler",
         batch_size=batch_size,
-        allow_private_targets=allow_private_targets,
+        allow_private_targets=allow,
     )
     if summary.get("claimed", 0) > 0:
         db.commit()

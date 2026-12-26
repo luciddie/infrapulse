@@ -271,7 +271,10 @@ def _send_webhook(
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "X-InfraPulse-Delivery-ID": str(outbox.outbox_uid),
+    }
     secret = secrets.get("webhook_secret")
     if secret:
         sig = hmac.new(str(secret).encode("utf-8"), body, hashlib.sha256).hexdigest()
