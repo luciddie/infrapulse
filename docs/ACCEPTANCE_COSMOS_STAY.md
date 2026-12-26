@@ -129,19 +129,20 @@
 
 ---
 
-## 4. Лабораторная матрица прав (RBAC) и результаты тестов агента (`v2.3.0-rc.9`)
+## 4. Лабораторная матрица прав (RBAC) и результаты тестов агента (`v2.3.0-rc.10`)
 
 ### Матрица видимости (`admin`, `operator`, `viewer` в открытой сессии с прогретым кэшем)
 
 > Тестовый набор: `Wing-A` (`site_id=1`, `reh-wing-a-sw1`), `Wing-B` (`site_id=2`, `reh-wing-b-ap1`), два устройства без `site_id` (`reh-nosite-gw`, `reh-emptysite-ph`), `3` снимка `config_snapshots_v2` (`site_id=1`, `site_id=2`, `NULL`).
 
-| Роль | Состояние `user_site_scopes` | Устройства (API / Поиск / Экспорт CSV) | Видимость `site_id=NULL` | `Sites` | `config_snapshots_v2` | `/api/reports/preview` (`total_devices`) |
+| Роль | Состояние `user_site_scopes` | Устройства (API / Поиск / Экспорт CSV) | Видимость `site_id=NULL` | `Sites` | `config_snapshots_v2` | `/api/reports/preview` и `/api/reports/export` |
 |---|---|---|---|---|---|---|
-| `admin` | Любое (0 / 1 / 2 / отозвано) | `4/4` (`Wing-A`, `Wing-B`, `2x NULL`) | Да (`2`) | `wing-a`, `wing-b` | `3` | `4` |
-| `operator` / `viewer` | Без назначений (`[]`) | `4/4` (глобальный доступ) | Да (`2`) | `wing-a`, `wing-b` | `3` | `4` |
-| `operator` / `viewer` | 1 объект (`[1]`: `Wing-A`) | `1/4` (`reh-wing-a-sw1`) | **Нет** (`0`) | `wing-a` | `1` | `4` (не фильтруется по `site_scopes`) |
-| `operator` / `viewer` | 2 объекта (`[1, 2]`) | `2/4` (`reh-wing-a-sw1`, `reh-wing-b-ap1`) | **Нет** (`0`) | `wing-a`, `wing-b` | `2` | `4` (не фильтруется по `site_scopes`) |
-| `operator` / `viewer` | После отзыва последнего (`[]`) | `4/4` (**возврат глобального доступа**) | **Да (`2`)** | `wing-a`, `wing-b` | `3` | `4` |
+| `admin` | Любое (0 / 1 / 2 / отозвано) | `4/4` (`Wing-A`, `Wing-B`, `2x NULL`) | Да (`2`) | `wing-a`, `wing-b` | `3` | `4` (`total_devices=4`) |
+| `operator` / `viewer` | Без назначений (`site_scoped=true`, `[]`) | **`0/4` (запрещено по умолчанию)** | **Нет (`0`)** | `[]` | `0` | **`0` (`total_devices=0`)** |
+| `operator` / `viewer` | 1 объект (`[1]`: `Wing-A`) | `1/4` (`reh-wing-a-sw1`) | **Нет (`0`)** | `wing-a` | `1` | **`1` (`total_devices=1`)** |
+| `operator` / `viewer` | 2 объекта (`[1, 2]`) | `2/4` (`reh-wing-a-sw1`, `reh-wing-b-ap1`) | **Нет (`0`)** | `wing-a`, `wing-b` | `2` | **`2` (`total_devices=2`)** |
+| `operator` / `viewer` | После отзыва последнего (`[]`) | **`0/4` (доступ закрыт)** | **Нет (`0`)** | `[]` | `0` | **`0` (`total_devices=0`)** |
+| `operator` / `viewer` | Явный `global_access=true` | `4/4` | Да (`2`) | `wing-a`, `wing-b` | `3` | `4` (`total_devices=4`) |
 
 ### Результаты тестов агента на локальном mock-исполнителе (защита VPN включена)
 

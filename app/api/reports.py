@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.device import Device
 from app.models.report_schedule import ReportRun, ReportSchedule
 from app.security import ensure_site_access, get_allowed_site_ids
 from app.services.reports import (
@@ -91,20 +90,12 @@ def preview_report(
             end_at=end_at,
             sla_target_pct=sla_target,
             group_id=group_id,
+            site_id=site_id,
+            allowed_site_ids=allowed,
             status_filter=status,
             q=q,
             limit=limit,
         )
-        if site_id is not None or allowed is not None:
-            dev_stmt = select(Device.id)
-            if site_id is not None:
-                dev_stmt = dev_stmt.where(Device.site_id == site_id)
-            if allowed is not None:
-                dev_stmt = dev_stmt.where(Device.site_id.in_(allowed))
-            allowed_dev_ids = set(db.scalars(dev_stmt).all())
-            if isinstance(report.get("rows"), list):
-                report["rows"] = [r for r in report["rows"] if r.get("device_id", r.get("id")) in allowed_dev_ids]
-                report["row_count"] = len(report["rows"])
         return report
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -138,20 +129,12 @@ def export_report(
             end_at=end_at,
             sla_target_pct=sla_target,
             group_id=group_id,
+            site_id=site_id,
+            allowed_site_ids=allowed,
             status_filter=status,
             q=q,
             limit=limit,
         )
-        if site_id is not None or allowed is not None:
-            dev_stmt = select(Device.id)
-            if site_id is not None:
-                dev_stmt = dev_stmt.where(Device.site_id == site_id)
-            if allowed is not None:
-                dev_stmt = dev_stmt.where(Device.site_id.in_(allowed))
-            allowed_dev_ids = set(db.scalars(dev_stmt).all())
-            if isinstance(report.get("rows"), list):
-                report["rows"] = [r for r in report["rows"] if r.get("device_id", r.get("id")) in allowed_dev_ids]
-                report["row_count"] = len(report["rows"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -220,11 +203,13 @@ def create_report_schedule(payload: ReportScheduleCreate, request: Request, db: 
 def update_report_schedule(
     schedule_id: int,
     payload: ReportSchedulePatch,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     row = db.get(ReportSchedule, schedule_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Report schedule not found")
+    ensure_site_access(request, db, row.site_id)
     if payload.enabled is not None:
         row.enabled = payload.enabled
     if payload.cadence is not None:
@@ -238,11 +223,16 @@ def update_report_schedule(
 
 
 @router.get("/runs")
-def list_report_runs(limit: int = Query(default=30, ge=1, le=200), db: Session = Depends(get_db)):
+def list_report_runs(request: Request, limit: int = Query(default=30, ge=1, le=200), db: Session = Depends(get_db)):
+    allowed = get_allowed_site_ids(request, db)
+    stmt = (
+        select(ReportRun, ReportRun.artifact.is_not(None))
+        .outerjoin(ReportSchedule, ReportSchedule.id == ReportRun.schedule_id)
+    )
+    if allowed is not None:
+        stmt = stmt.where(ReportSchedule.site_id.in_(allowed))
     rows = db.execute(
-        select(ReportRun, ReportRun.artifact.is_not(None)).order_by(
-            ReportRun.generated_at.desc(), ReportRun.id.desc()
-        ).limit(limit)
+        stmt.order_by(ReportRun.generated_at.desc(), ReportRun.id.desc()).limit(limit)
     ).all()
     return {
         "total": len(rows),
@@ -264,10 +254,12 @@ def list_report_runs(limit: int = Query(default=30, ge=1, le=200), db: Session =
 
 
 @router.get("/runs/{run_id}/download")
-def download_report_run(run_id: int, db: Session = Depends(get_db)):
+def download_report_run(run_id: int, request: Request, db: Session = Depends(get_db)):
     run = db.get(ReportRun, run_id)
     if run is None or run.artifact is None or run.status != "completed":
         raise HTTPException(status_code=404, detail="Report artifact not available")
+    sched = db.get(ReportSchedule, run.schedule_id) if run.schedule_id is not None else None
+    ensure_site_access(request, db, sched.site_id if sched else None)
     media_type = "application/pdf" if run.export_format == "pdf" else "text/csv; charset=utf-8"
     return Response(
         content=run.artifact,
@@ -277,10 +269,11 @@ def download_report_run(run_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/schedules/{schedule_id}/run")
-def run_report_schedule_now(schedule_id: int, db: Session = Depends(get_db)):
+def run_report_schedule_now(schedule_id: int, request: Request, db: Session = Depends(get_db)):
     row = db.get(ReportSchedule, schedule_id, with_for_update=True)
     if row is None:
         raise HTTPException(status_code=404, detail="Report schedule not found")
+    ensure_site_access(request, db, row.site_id)
     now = datetime.now(timezone.utc)
     run = generate_scheduled_report(db, row, now)
     db.commit()
@@ -289,10 +282,11 @@ def run_report_schedule_now(schedule_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/schedules/{schedule_id}")
-def delete_report_schedule(schedule_id: int, db: Session = Depends(get_db)):
+def delete_report_schedule(schedule_id: int, request: Request, db: Session = Depends(get_db)):
     row = db.get(ReportSchedule, schedule_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Report schedule not found")
+    ensure_site_access(request, db, row.site_id)
     db.delete(row)
     db.commit()
     return {"deleted": True, "id": schedule_id}

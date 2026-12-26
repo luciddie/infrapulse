@@ -30,6 +30,14 @@ def compute_next_run(cadence: str, now: datetime | None = None) -> datetime:
     return current + CADENCE_DELTAS.get(cadence, timedelta(days=7))
 
 
+def _apply_device_site_scope(stmt, site_id: int | None, allowed_site_ids: set[int] | None):
+    if site_id is not None:
+        stmt = stmt.where(Device.site_id == site_id)
+    if allowed_site_ids is not None:
+        stmt = stmt.where(Device.site_id.in_(allowed_site_ids))
+    return stmt
+
+
 def generate_scheduled_report(db: Session, schedule: ReportSchedule, now: datetime) -> ReportRun:
     report = build_report(
         db,
@@ -37,6 +45,7 @@ def generate_scheduled_report(db: Session, schedule: ReportSchedule, now: dateti
         window=schedule.window,
         sla_target_pct=schedule.sla_target_pct,
         group_id=schedule.group_id,
+        site_id=schedule.site_id,
         limit=5000,
     )
     artifact = render_report_pdf(report) if schedule.export_format == "pdf" else render_report_csv(report)
@@ -65,6 +74,8 @@ def build_report(
     end_at: datetime | None = None,
     sla_target_pct: float = 99.9,
     group_id: int | None = None,
+    site_id: int | None = None,
+    allowed_site_ids: set[int] | None = None,
     status_filter: str | None = None,
     q: str | None = None,
     limit: int = 200,
@@ -75,7 +86,7 @@ def build_report(
     )
 
     if report_type == "inventory":
-        stmt = select(Device)
+        stmt = _apply_device_site_scope(select(Device), site_id, allowed_site_ids)
         if group_id is not None:
             stmt = stmt.join(
                 DeviceGroupMember, DeviceGroupMember.device_id == Device.id
@@ -128,6 +139,8 @@ def build_report(
             end_at=end_at,
             sla_target_pct=sla_target_pct,
             group_id=group_id,
+            site_id=site_id,
+            allowed_site_ids=allowed_site_ids,
             q=q,
             limit=limit,
             now=now,
@@ -170,13 +183,15 @@ def build_report(
         }
 
     if report_type == "incidents":
-        stmt = (
+        stmt = _apply_device_site_scope(
             select(Incident, Device)
             .join(Device, Device.id == Incident.device_id)
             .where(
                 Incident.started_at >= w_start,
                 Incident.started_at <= w_end,
-            )
+            ),
+            site_id,
+            allowed_site_ids,
         )
         if status_filter and status_filter != "all":
             stmt = stmt.where(Incident.status == status_filter)
@@ -237,20 +252,22 @@ def build_report(
         }
 
     if report_type == "changes":
-        ev_rows = db.execute(
+        ev_stmt = _apply_device_site_scope(
             select(DeviceEvent, Device)
             .join(Device, Device.id == DeviceEvent.device_id)
-            .where(DeviceEvent.created_at >= w_start, DeviceEvent.created_at <= w_end)
-            .order_by(DeviceEvent.created_at.desc())
-            .limit(limit)
-        ).all()
-        au_rows = db.execute(
+            .where(DeviceEvent.created_at >= w_start, DeviceEvent.created_at <= w_end),
+            site_id,
+            allowed_site_ids,
+        )
+        ev_rows = db.execute(ev_stmt.order_by(DeviceEvent.created_at.desc()).limit(limit)).all()
+        au_stmt = _apply_device_site_scope(
             select(DeviceAudit, Device)
             .join(Device, Device.id == DeviceAudit.device_id)
-            .where(DeviceAudit.created_at >= w_start, DeviceAudit.created_at <= w_end)
-            .order_by(DeviceAudit.created_at.desc())
-            .limit(limit)
-        ).all()
+            .where(DeviceAudit.created_at >= w_start, DeviceAudit.created_at <= w_end),
+            site_id,
+            allowed_site_ids,
+        )
+        au_rows = db.execute(au_stmt.order_by(DeviceAudit.created_at.desc()).limit(limit)).all()
         combined: list[dict] = []
         for ev, dev in ev_rows:
             combined.append(

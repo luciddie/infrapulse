@@ -63,6 +63,7 @@ class SiteUpdateRequest(BaseModel):
 
 class UserSiteScopesRequest(BaseModel):
     site_ids: list[int] = Field(default_factory=list, max_length=200)
+    global_access: bool | None = None
 
 
 def _make_code(raw: str) -> str:
@@ -269,7 +270,12 @@ def get_user_site_scopes(
     site_ids = list(
         db.scalars(select(UserSiteScope.site_id).where(UserSiteScope.user_id == user_id)).all()
     )
-    return {"user_id": user_id, "site_ids": site_ids}
+    return {
+        "user_id": user_id,
+        "site_scoped": bool(user.site_scoped),
+        "global_access": user.role == "admin" or not user.site_scoped,
+        "site_ids": site_ids,
+    }
 
 
 @router.put("/users/{user_id}/site-scopes")
@@ -283,6 +289,11 @@ def set_user_site_scopes(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+    if payload.global_access is True:
+        db.query(UserSiteScope).filter(UserSiteScope.user_id == user_id).delete()
+        user.site_scoped = False
+        db.commit()
+        return {"user_id": user_id, "site_scoped": False, "global_access": True, "site_ids": []}
     unique_ids = sorted(set(payload.site_ids))
     if unique_ids:
         existing = set(db.scalars(select(Site.id).where(Site.id.in_(unique_ids))).all())
@@ -291,5 +302,11 @@ def set_user_site_scopes(
     db.query(UserSiteScope).filter(UserSiteScope.user_id == user_id).delete()
     for sid in unique_ids:
         db.add(UserSiteScope(user_id=user_id, site_id=sid))
+    user.site_scoped = True
     db.commit()
-    return {"user_id": user_id, "site_ids": unique_ids}
+    return {
+        "user_id": user_id,
+        "site_scoped": True,
+        "global_access": user.role == "admin",
+        "site_ids": unique_ids,
+    }

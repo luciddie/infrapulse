@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0-rc.10 - Fail-Closed Site-Scoped RBAC, Report Filtering & UI Inspector Clearing
+
+- **Explicit `site_scoped` RBAC Mode** (`app/models/auth.py`, `app/security.py`, `app/api/sites.py`, `migrations/versions/t7c8d9e0f1a2_add_user_site_scoped_flag.py`): added `users.site_scoped` (default `true` on migration) so `operator` and `viewer` never receive automatic global access on upgrade or when their last `Site` is revoked (`get_allowed_site_ids()` returns `set()`, i.e. `0` devices), while preserving unrestricted `admin` access and supporting explicit `global_access=true` opt-in.
+- **Reports Center & Archive Site Filtering** (`app/services/reports.py`, `app/api/reports.py`): wired `site_id` and `allowed_site_ids` into `build_report()` across `inventory`, `availability`, `sla`, `incidents`, and `changes`, passed `schedule.site_id` in `generate_scheduled_report()`, and enforced `allowed_site_ids` / `ensure_site_access()` on `/api/reports/runs`, `/api/reports/runs/{id}/download`, and schedule endpoints.
+- **UI State Reconciliation on Revocation** (`frontend/src/main.tsx`): cleared stale `selected` (`DeviceInspectorDrawer`), `monitorDevice`, `selectedIds`, and `activeSiteId` whenever refreshed inventory/sites no longer include them or return `401`/`403`.
+- **Pre-Upgrade Access Audit** (`scripts/audit_user_site_scopes.py`): added non-admin `site_scoped` reconciliation script for `v2.0.2 -> v2.3.0-rc.10` upgrades.
+
 ## 2.3.0-rc.9 - Stable Webhook Delivery ID & Configurable Private Lab Targets
 
 - **Stable Delivery Identifier** (`app/services/notification_engine.py`): added `X-InfraPulse-Delivery-ID` header (matching `outbox_uid` in the JSON payload) on webhook deliveries so receivers can deduplicate at-least-once redeliveries after worker crashes.

@@ -181,15 +181,15 @@ function App(){
  }
  useEffect(()=>{if(!canFetchApp){setSitesList([]);return;}const c=new AbortController();
  request<{sites:Array<{id:number;name:string;code:string}>}>('/api/sites',key,c.signal)
-  .then(res=>{if(!c.signal.aborted&&Array.isArray(res?.sites))setSitesList(res.sites);})
-  .catch(()=>{});
+  .then(res=>{if(!c.signal.aborted&&Array.isArray(res?.sites)){setSitesList(res.sites);if(activeSiteId!==null&&!res.sites.some(s=>s.id===activeSiteId))setActiveSiteId(null);}})
+  .catch(()=>{if(!c.signal.aborted){setSitesList([]);setActiveSiteId(null);}});
  return()=>c.abort();},[key,revision,canFetchApp]);
  useEffect(()=>{if(!canFetchApp){setLoading(false);return;}const c=new AbortController();setLoading(true);setError('');setData(null);
  const siteQ=activeSiteId!==null?`&site_id=${activeSiteId}`:'';
  const sumQ=activeSiteId!==null?`?site_id=${activeSiteId}`:'';
  Promise.all([request<Inventory>('/api/devices?limit=500&sort=last_seen&direction=desc'+siteQ,key,c.signal),request<{status:string}>('/ready',key,c.signal),request<Summary>('/api/devices/summary'+sumQ,key,c.signal).catch(()=>null)])
- .then(([inventory,ready,summary])=>{if(!c.signal.aborted)setData({inventory,ready:ready.status==='ready',summary});})
- .catch(e=>{if(!c.signal.aborted)setError(String(e.message));})
+ .then(([inventory,ready,summary])=>{if(!c.signal.aborted){setData({inventory,ready:ready.status==='ready',summary});setSelected(old=>old&&inventory.devices.some(d=>d.id===old.id)?old:null);setMonitorDevice(old=>old&&inventory.devices.some(d=>d.id===old.id)?old:null);}})
+ .catch(e=>{if(!c.signal.aborted){setError(String(e.message));setData(null);setSelected(null);setMonitorDevice(null);}})
  .finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,revision,canFetchApp,activeSiteId]);
  useEffect(()=>{
   if(page!=='Overview'||!canFetchApp)return;
@@ -228,7 +228,9 @@ function App(){
     const last=Math.max(0,Math.ceil(result.total/pageSize)-1);
     if(inventoryPage>last){setInventoryPage(last);return}
     setInventory(result);
-   }).catch(e=>{if(!c.signal.aborted)setInventoryError(e.message)}).finally(()=>{if(!c.signal.aborted)setInventoryBusy(false)});
+    setSelected(old=>old&&result.devices.some(d=>d.id===old.id)?old:null);
+    setSelectedIds(old=>old.filter(id=>result.devices.some(d=>d.id===id)));
+   }).catch(e=>{if(!c.signal.aborted){setInventoryError(e.message);setInventory(null);setSelected(null);setSelectedIds([]);}}).finally(()=>{if(!c.signal.aborted)setInventoryBusy(false)});
   },200);
   return()=>{clearTimeout(timer);c.abort()};
  },[page,query,statusFilter,vendorFilter,categoryFilter,siteFilter,activeSiteId,sortBy,pageSize,inventoryPage,key,revision]);

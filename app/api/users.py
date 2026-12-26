@@ -38,6 +38,8 @@ def _serialize_user(u: User) -> dict:
         "display_name": u.display_name or u.username,
         "role": u.role,
         "is_active": u.is_active,
+        "site_scoped": bool(u.site_scoped),
+        "global_access": u.role == "admin" or not u.site_scoped,
         "locked_until": u.locked_until.isoformat() if u.locked_until else None,
         "created_at": u.created_at.isoformat() if u.created_at else None,
     }
