@@ -217,3 +217,163 @@ def test_notification_secrets_and_site_rbac_isolation(monkeypatch):
     # Site B channels & rules are forbidden (403)
     assert c.get(f"/api/notification-engine/channels?site_id={site_b_id}").status_code == 403
     assert c.post(f"/api/notification-engine/channels/{ch_b_id}/test", json={"dry_run": True}, headers={"X-CSRF-Token": csrf}).status_code == 403
+
+
+def test_full_event_to_local_mock_webhook_retry_and_crash_before_commit(clean_database):
+    """End-to-end verification: rule trigger -> outbox -> local HTTP mock server, 503 retry, and crash-before-commit."""
+    from datetime import datetime, timedelta, timezone
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import json
+    import threading
+    from uuid import uuid4
+    from app.models.notification_engine import NotificationChannel, NotificationDeliveryHistory, NotificationOutbox, NotificationRule
+    from app.models.site import Site
+    from app.services.notification_engine import evaluate_rules_for_event
+    from app.services.operations_scheduler import run_due_notification_outbox_once
+
+    received: list[dict] = []
+    mode = {"status": 200}
+
+    class MockHookHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if mode["status"] == 200:
+                received.append(body)
+            self.send_response(mode["status"])
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), MockHookHandler)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+
+    try:
+        with SessionLocal() as db:
+            site = Site(code=f"e2e-{uuid4().hex[:6]}", name="E2E Mock Site")
+            db.add(site)
+            db.flush()
+            ch = NotificationChannel(
+                site_id=site.id,
+                name="Local Mock Webhook",
+                channel_type="webhook",
+                enabled=True,
+                config_json={"webhook_url": f"http://127.0.0.1:{port}/hook"},
+            )
+            db.add(ch)
+            db.flush()
+            rule = NotificationRule(
+                site_id=site.id,
+                name="E2E RCA Rule",
+                enabled=True,
+                event_types_json=["RCA_ROOT_CAUSE_DETECTED"],
+                min_severity="warning",
+                condition_json={},
+                cooldown_seconds=0,
+                channel_ids_json=[ch.id],
+            )
+            db.add(rule)
+            db.commit()
+            site_id = site.id
+
+        # 1. Normal full path: event -> rule -> outbox -> scheduler -> mock server
+        with SessionLocal() as db:
+            out_ids = evaluate_rules_for_event(
+                db,
+                site_id=site_id,
+                device_id=None,
+                event_type="RCA_ROOT_CAUSE_DETECTED",
+                severity="critical",
+                title="Core Switch Down",
+                message="Upstream link lost",
+                payload={"group": "g1"},
+            )
+            db.commit()
+            assert len(out_ids) == 1
+            oid_1 = out_ids[0].id
+
+        with SessionLocal() as db:
+            summary = run_due_notification_outbox_once(db, allow_private_targets=True)
+            assert summary["sent"] == 1
+            row1 = db.get(NotificationOutbox, oid_1)
+            assert row1.status == "sent"
+            uid_1 = str(row1.outbox_uid)
+
+        assert [r["outbox_uid"] for r in received] == [uid_1]
+
+        # 2. Temporary receiver outage (503 -> backoff -> recovery 200)
+        mode["status"] = 503
+        with SessionLocal() as db:
+            out_ids2 = evaluate_rules_for_event(
+                db,
+                site_id=site_id,
+                device_id=None,
+                event_type="RCA_ROOT_CAUSE_DETECTED",
+                severity="critical",
+                title="Distribution Switch Down",
+                message="Packet loss 100%",
+                payload={"group": "g2"},
+            )
+            db.commit()
+            oid_2 = out_ids2[0].id
+
+        with SessionLocal() as db:
+            sum_fail = run_due_notification_outbox_once(db, allow_private_targets=True)
+            assert sum_fail["failed"] == 1
+            row2 = db.get(NotificationOutbox, oid_2)
+            assert row2.status == "pending"
+            assert row2.attempt_count == 1
+            row2.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            db.commit()
+
+        mode["status"] = 200
+        with SessionLocal() as db:
+            sum_ok = run_due_notification_outbox_once(db, allow_private_targets=True)
+            assert sum_ok["sent"] == 1
+            row2 = db.get(NotificationOutbox, oid_2)
+            assert row2.status == "sent"
+            assert row2.attempt_count == 2
+            uid_2 = str(row2.outbox_uid)
+
+        assert [r["outbox_uid"] for r in received] == [uid_1, uid_2]
+
+        # 3. Crash-before-commit after receiver returned 200 (at-least-once delivery, 0 data loss)
+        with SessionLocal() as db:
+            out_ids3 = evaluate_rules_for_event(
+                db,
+                site_id=site_id,
+                device_id=None,
+                event_type="RCA_ROOT_CAUSE_DETECTED",
+                severity="critical",
+                title="Crash Before Commit",
+                message="Simulated worker crash after HTTP 200",
+                payload={"group": "g3"},
+            )
+            db.commit()
+            oid_3 = out_ids3[0].id
+
+        with SessionLocal() as db_crash:
+            claim_and_process_outbox_batch(
+                db_crash,
+                worker_id="crashing-worker",
+                allow_private_targets=True,
+            )
+            # Simulate hard worker death before db_crash.commit()
+            db_crash.rollback()
+
+        with SessionLocal() as db:
+            sum_rec = run_due_notification_outbox_once(db, allow_private_targets=True)
+            assert sum_rec["sent"] == 1
+            row3 = db.get(NotificationOutbox, oid_3)
+            assert row3.status == "sent"
+            uid_3 = str(row3.outbox_uid)
+
+        # Receiver got uid_3 twice (at-least-once), zero messages lost
+        assert received.count(next(r for r in received if r["outbox_uid"] == uid_3)) == 2
+        assert {r["outbox_uid"] for r in received} == {uid_1, uid_2, uid_3}
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0-rc.8 - Background Notification Outbox Processing
+
+- **Automatic Notification Outbox Draining** (`app/services/operations_scheduler.py`): added `run_due_notification_outbox_once()` and invoked it inside `OperationsScheduler.tick_once()` under the PostgreSQL advisory lock (`OPERATIONS_SCHEDULER_LOCK_ID`), ensuring queued `notification_outbox` items are automatically delivered, retried with exponential backoff, and transitioned to terminal `sent`/`failed` states without requiring manual `POST /api/notifications/outbox/process` calls.
+- **Notification Delivery Regression Coverage** (`tests/test_v230_notifications.py`): added `test_full_event_to_local_mock_webhook_retry_and_crash_before_commit` covering rule evaluation, `OperationsScheduler` outbox delivery to a live local HTTP webhook, `503 -> 200` retry backoff, and at-least-once recovery when a worker crashes before committing after receiver `200`.
+
 ## 2.3.0-rc.7 - Multi-Worker Balancing & Long-Checkpoint Resilience
 
 - **Multi-Worker Load Balancing** (`frontend/nginx.conf`): replaced sticky `upstream keepalive` with `proxy_http_version 1.1` and `Connection "close"` (`proxy_connect_timeout 5s`, `proxy_read_timeout 45s/60s`) so requests distribute evenly across all Uvicorn worker processes without head-of-line blocking, restoring `160+ RPS` at 50 concurrent users.

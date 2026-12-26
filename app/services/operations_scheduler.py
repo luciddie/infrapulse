@@ -17,6 +17,7 @@ from app.security import NetworkPolicyError, enforce_network_policy
 from app.services.credentials import decrypt_credentials
 from app.services.integration_mock import collect_mock_observations
 from app.services.mikrotik_correlation import correlate_mikrotik_observations
+from app.services.notification_engine import claim_and_process_outbox_batch
 from app.services.reports import compute_next_run, generate_scheduled_report
 from app.services.switch_correlation import correlate_switch_observations
 
@@ -58,6 +59,24 @@ def run_due_report_schedules_once(db: Session, *, now: datetime | None = None) -
     if due:
         db.commit()
     return executed_ids
+
+
+def run_due_notification_outbox_once(
+    db: Session,
+    *,
+    batch_size: int = 20,
+    allow_private_targets: bool = False,
+) -> dict[str, int]:
+    """Process due NotificationOutbox items in background leader tick."""
+    summary = claim_and_process_outbox_batch(
+        db,
+        worker_id="operations-scheduler",
+        batch_size=batch_size,
+        allow_private_targets=allow_private_targets,
+    )
+    if summary.get("claimed", 0) > 0:
+        db.commit()
+    return summary
 
 
 def run_due_integration_schedules_once(db: Session, *, now: datetime | None = None) -> list[int]:
@@ -148,6 +167,24 @@ def run_due_integration_schedules_once(db: Session, *, now: datetime | None = No
     return executed_ids
 
 
+def run_due_notification_outbox_once(
+    db: Session,
+    *,
+    batch_size: int = 20,
+    allow_private_targets: bool = False,
+) -> dict[str, int]:
+    """Process due NotificationOutbox items in background leader tick."""
+    summary = claim_and_process_outbox_batch(
+        db,
+        worker_id="operations-scheduler",
+        batch_size=batch_size,
+        allow_private_targets=allow_private_targets,
+    )
+    if summary.get("claimed", 0) > 0:
+        db.commit()
+    return summary
+
+
 class OperationsScheduler:
     """Periodic leader-locked background runner for report & integration schedules."""
 
@@ -191,6 +228,10 @@ class OperationsScheduler:
                 with SessionLocal() as db:
                     run_due_report_schedules_once(db)
                     run_due_integration_schedules_once(db)
+                    try:
+                        run_due_notification_outbox_once(db)
+                    except Exception:
+                        logger.exception("event=operations_scheduler_outbox_error")
             finally:
                 lock_conn.execute(
                     text("SELECT pg_advisory_unlock(:lock_id)"),
