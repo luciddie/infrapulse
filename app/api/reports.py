@@ -177,8 +177,7 @@ def list_report_schedules(
 
 @router.post("/schedules", status_code=201)
 def create_report_schedule(payload: ReportScheduleCreate, request: Request, db: Session = Depends(get_db)):
-    if payload.site_id is not None:
-        ensure_site_access(request, db, payload.site_id)
+    ensure_site_access(request, db, payload.site_id)
     now = datetime.now(timezone.utc)
     row = ReportSchedule(
         name=payload.name.strip(),

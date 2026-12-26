@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.0-rc.11 - Enforce Site Scope on Report Schedule Creation
+
+- **Site-Scoped Report Schedule Creation** (`app/api/reports.py`): enforced `ensure_site_access(request, db, payload.site_id)` unconditionally in `POST /api/reports/schedules` so site-scoped users cannot create global (`site_id=None`) report schedules (`403 Forbidden`).
+
 ## 2.3.0-rc.10 - Fail-Closed Site-Scoped RBAC, Report Filtering & UI Inspector Clearing
 
 - **Explicit `site_scoped` RBAC Mode** (`app/models/auth.py`, `app/security.py`, `app/api/sites.py`, `migrations/versions/t7c8d9e0f1a2_add_user_site_scoped_flag.py`): added `users.site_scoped` (default `true` on migration) so `operator` and `viewer` never receive automatic global access on upgrade or when their last `Site` is revoked (`get_allowed_site_ids()` returns `set()`, i.e. `0` devices), while preserving unrestricted `admin` access and supporting explicit `global_access=true` opt-in.
