@@ -1,16 +1,24 @@
 # Upgrade & Rollback Guide
 
-## Cosmos Stay: v2.0.2 (`1d8df13`) -> v2.3.0-rc.9 (`7153ede`)
+## Cosmos Stay: v2.0.2 (`1d8df13`) -> v2.3.0-rc.10
 
 > **Фактическая базовая версия рабочего стенда** (`C:\AI\InfraPulse-v180-demo`): `v2.0.2` (`BUILD_SHA=1d8df13`, схема Alembic `f3a4b5c6d7e8`, БД `infrapulse_demo`, порт `127.0.0.1:8088`).
-> **Целевой релиз-кандидат**: `v2.3.0-rc.9` (`7153edeaf5ba3d0dc62b7bd25ecbfba8098af813`, схема Alembic `s6b7c8d9e0f1`).
+> **Целевой релиз-кандидат**: `v2.3.0-rc.10` (схема Alembic `t7c8d9e0f1a2`).
 
-### 1. Подготовка и резервное копирование (обязательно до изменения контейнеров)
+### 1. Подготовка, предварительная сверка прав и резервное копирование
 
-1. Зафиксировать текущее состояние до обновления (число устройств, пользователей, записей `health_checks`, версию агента):
+1. Зафиксировать текущее состояние до обновления (устройства, пользователи по ролям, история `health_checks`):
    ```powershell
    docker compose exec -T postgres psql -U infrapulse -d infrapulse_demo -c "SELECT (SELECT count(*) FROM devices) AS devices, (SELECT count(*) FROM users) AS users, (SELECT count(*) FROM health_checks) AS health_checks;"
+   docker compose exec -T postgres psql -U infrapulse -d infrapulse_demo -c "SELECT id, username, role, is_active FROM users ORDER BY id;"
    ```
+   **Предварительная сверка прав**: при миграции до `v2.3.0-rc.10` (`t7c8d9e0f1a2`) все существующие учётные записи получают `site_scoped = true`.
+   - Пользователи с ролью `admin` сохраняют глобальный доступ без ограничений.
+   - Все активные `operator` и `viewer` без назначенных `user_site_scopes` **автоматически глобальные права НЕ получают** (видят `0` устройств и `0` отчётов до явного назначения `Sites` администратором).
+   - Проверить список пользователей, которым потребуется назначить `Sites` перед допуском к работе:
+     ```powershell
+     docker compose exec -T app python scripts/audit_user_site_scopes.py
+     ```
 2. Снять сжатую резервную копию БД (`pg_dump -Fc`) и рассчитать SHA-256:
    ```powershell
    docker compose exec -T postgres pg_dump -U infrapulse -d infrapulse_demo -Fc -f /tmp/pre_v230_rc9.dump
@@ -42,13 +50,12 @@
    Invoke-RestMethod http://127.0.0.1:8088/ready
    docker compose exec -T app alembic current
    ```
-   Ожидается `status: ok` / `database: connected` и `s6b7c8d9e0f1 (head)`.
-2. Сверить целостность данных в БД `infrapulse_demo`:
+   Ожидается `status: ok` / `database: connected` и `t7c8d9e0f1a2 (head)`.
+2. Сверить целостность данных и назначить доступ `operator`/`viewer` после миграции:
    - Количество `devices`, `users`, `health_checks`, `neighbor_observations`, `agent_jobs` совпадает с предмиграционными значениями; `id` и `device_uid` сохраняются.
-   - В таблице `sites` создаются записи для каждого уникального непустого значения `devices.site`, а соответствующие устройства получают `site_id`. Устройства с `site IS NULL` или `site = ''` сохраняют `site_id IS NULL` и привязываются к нужному `Site` оператором после обновления (или через UI `Sites`).
-   - Пользователь без назначенных записей в `user_site_scopes` после миграции сохраняет видимость всех `Sites` и всех устройств (включая `site_id IS NULL`) для обратной совместимости; ограничение видимости включается после назначения конкретных `user_site_scopes`.
-   - **Риск безопасности при отзыве доступа (`user_site_scopes`)**: в текущей реализации `get_allowed_site_ids()` (`app/security.py`) при отсутствии строк в `user_site_scopes` возвращает `None` (неограниченный доступ). Удаление **последнего** назначения `Site` у `operator`/`viewer` **возвращает ему глобальный доступ ко всем `Sites` и устройствам с `site_id IS NULL`**.
-   - **Безопасный порядок отзыва доступа**: для полного отзыва доступа пользователя не оставляйте `user_site_scopes` пустым — переведите учётную запись в `is_active = false` или привяжите её к отдельному пустому карантинному `Site`.
+   - В таблице `sites` создаются записи для каждого уникального непустого значения `devices.site`, а соответствующие устройства получают `site_id`. Устройства с `site IS NULL` или `site = ''` сохраняют `site_id IS NULL` и привязываются к нужному `Site` администратором после обновления (или через UI `Sites`).
+   - **Назначение прав после миграции**: глобальные права `operator`/`viewer` автоматически **не выдаются** (`site_scoped = true`, пустой список `user_site_scopes` даёт `0` устройств). После миграции администратор запускает `scripts/audit_user_site_scopes.py`, затем для каждого `operator`/`viewer` явно назначает разрешённые `Sites` через UI `Sites / Users` или API `PUT /api/users/{user_id}/site-scopes` с `{"site_ids": [<site_id>, ...]}` (либо явный `{"global_access": true}`, если требуется глобальный оператор).
+   - **Отзыв последнего `Site`**: при передаче `{"site_ids": []}` флаг `site_scoped` остаётся `true`, а пользователь немедленно теряет доступ ко всем объектам (`0` устройств, `0` снимков, `0` отчётов, открытый инспектор очищается при обновлении).
    - Таблица `notification_outbox` не накапливает просроченных `pending`-записей.
 3. Обновить `agent/windows_agent.py` на рабочей станции NOC до `2.3.0-rc.9` с сохранением прежнего токена и параметров Task Scheduler (предварительно агент `2.0.2` сохраняет совместимость с API `v2.3.0-rc.9`).
 

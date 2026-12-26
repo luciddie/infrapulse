@@ -141,14 +141,19 @@ def get_allowed_site_ids(request: Request, db: Session) -> set[int] | None:
     if not user_id:
         request.state.allowed_site_ids = None
         return None
+    from app.models.auth import User
     from app.models.site import UserSiteScope
+    is_site_scoped = db.scalar(select(User.site_scoped).where(User.id == int(user_id)))
+    if is_site_scoped is False:
+        request.state.allowed_site_ids = None
+        return None
     rows = list(
         db.scalars(
             select(UserSiteScope.site_id).where(UserSiteScope.user_id == int(user_id))
         ).all()
     )
-    # Backward compatibility: users without explicit site scopes retain global scope.
-    result = set(rows) if rows else None
+    # Explicit site-scoped mode: empty user_site_scopes yields set() (0 sites), not global access.
+    result = set(rows)
     request.state.allowed_site_ids = result
     return result
 

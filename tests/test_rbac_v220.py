@@ -45,7 +45,7 @@ def test_rbac_admin_operator_viewer_enforcement_and_audit(monkeypatch):
         op_res = admin_client.post(
             "/api/users",
             headers={"X-CSRF-Token": admin_csrf},
-            json={"username": "nocop", "password": "OperatorPassword123!", "role": "operator"},
+            json={"username": "nocop", "password": "OperatorPassword123!", "role": "operator", "site_scoped": False},
         )
         assert op_res.status_code == 201
         vw_res = admin_client.post(
