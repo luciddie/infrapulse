@@ -203,7 +203,7 @@ def test_rbac_transitions_warm_cache_null_sites_and_reports(monkeypatch):
         return tc, res.json()["csrf_token"]
 
     c_admin, csrf_admin = _login("msadmin", "AdminPass123!")
-    c_op, _ = _login("operator_a", "OperAPass123!")
+    c_op, csrf_op = _login("operator_a", "OperAPass123!")
     c_view, _ = _login("viewer_a", "ViewerPass123!")
 
     def _warm():
@@ -256,6 +256,23 @@ def test_rbac_transitions_warm_cache_null_sites_and_reports(monkeypatch):
             else:
                 assert run_b_id not in runs_ids
                 assert role_client.get(f"/api/reports/runs/{run_b_id}/download").status_code == 403
+
+    # Site-scoped operator cannot create global (site_id=None) report schedule
+    assert c_admin.put(
+        f"/api/users/{ids['op_a_id']}/site-scopes",
+        json={"site_ids": [ids["site_a_id"]]},
+        headers={"X-CSRF-Token": csrf_admin},
+    ).status_code == 200
+    assert c_op.post(
+        "/api/reports/schedules",
+        json={"name": "Forbidden Global Sched", "report_type": "inventory", "export_format": "csv", "cadence": "daily", "window": "24h", "site_id": None},
+        headers={"X-CSRF-Token": csrf_op},
+    ).status_code == 403
+    assert c_op.post(
+        "/api/reports/schedules",
+        json={"name": "Allowed Site A Sched", "report_type": "inventory", "export_format": "csv", "cadence": "daily", "window": "24h", "site_id": ids["site_a_id"]},
+        headers={"X-CSRF-Token": csrf_op},
+    ).status_code == 201
 
     # Explicit global_access=True grants operator full visibility including site_id=NULL
     assert c_admin.put(
