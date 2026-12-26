@@ -126,3 +126,24 @@
 3. Работа `Windows Network Agent` `2.3.0-rc.9` в реальной подсети объекта (L2/L3-обнаружение и 3+ циклов `ping_batch`).
 4. Доставка уведомлений через реальный внешний канал (Telegram / SMTP / production HTTPS Webhook).
 5. Обновление и контрольный откат на копии реальной БД `infrapulse_demo` Cosmos Stay.
+
+---
+
+## 4. Лабораторная матрица прав (RBAC) и результаты тестов агента (`v2.3.0-rc.9`)
+
+### Матрица видимости (`admin`, `operator`, `viewer` в открытой сессии с прогретым кэшем)
+
+> Тестовый набор: `Wing-A` (`site_id=1`, `reh-wing-a-sw1`), `Wing-B` (`site_id=2`, `reh-wing-b-ap1`), два устройства без `site_id` (`reh-nosite-gw`, `reh-emptysite-ph`), `3` снимка `config_snapshots_v2` (`site_id=1`, `site_id=2`, `NULL`).
+
+| Роль | Состояние `user_site_scopes` | Устройства (API / Поиск / Экспорт CSV) | Видимость `site_id=NULL` | `Sites` | `config_snapshots_v2` | `/api/reports/preview` (`total_devices`) |
+|---|---|---|---|---|---|---|
+| `admin` | Любое (0 / 1 / 2 / отозвано) | `4/4` (`Wing-A`, `Wing-B`, `2x NULL`) | Да (`2`) | `wing-a`, `wing-b` | `3` | `4` |
+| `operator` / `viewer` | Без назначений (`[]`) | `4/4` (глобальный доступ) | Да (`2`) | `wing-a`, `wing-b` | `3` | `4` |
+| `operator` / `viewer` | 1 объект (`[1]`: `Wing-A`) | `1/4` (`reh-wing-a-sw1`) | **Нет** (`0`) | `wing-a` | `1` | `4` (не фильтруется по `site_scopes`) |
+| `operator` / `viewer` | 2 объекта (`[1, 2]`) | `2/4` (`reh-wing-a-sw1`, `reh-wing-b-ap1`) | **Нет** (`0`) | `wing-a`, `wing-b` | `2` | `4` (не фильтруется по `site_scopes`) |
+| `operator` / `viewer` | После отзыва последнего (`[]`) | `4/4` (**возврат глобального доступа**) | **Да (`2`)** | `wing-a`, `wing-b` | `3` | `4` |
+
+### Результаты тестов агента на локальном mock-исполнителе (защита VPN включена)
+
+- **Агент `v2.0.2` на сервере `v2.3.0-rc.9`**: `ping_batch` (`192.0.2.10/32`) завершён со статусом `completed` (`progress_done=1`), `agent_version=2.0.2`, VPN-адаптер `happ-default-tun-test` отфильтрован `is_virtual_or_vpn_interface`.
+- **Обновление агента `v2.0.2 -> v2.3.0-rc.9` с тем же токеном и URL**: `agent_version` обновился до `2.3.0-rc.9`, `network_agents` count остался `1` (дубликаты не созданы), `ping_batch` завершён со статусом `completed` (`progress_done=1`).
