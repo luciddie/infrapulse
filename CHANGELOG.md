@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0-rc.9 - Stable Webhook Delivery ID & Configurable Private Lab Targets
+
+- **Stable Delivery Identifier** (`app/services/notification_engine.py`): added `X-InfraPulse-Delivery-ID` header (matching `outbox_uid` in the JSON payload) on webhook deliveries so receivers can deduplicate at-least-once redeliveries after worker crashes.
+- **Fail-Closed Private Webhook Opt-In & Scheduler Cleanup** (`app/config.py`, `app/services/operations_scheduler.py`): added `NOTIFICATIONS_ALLOW_PRIVATE_TARGETS` (default `false` for production SSRF protection) wired into `run_due_notification_outbox_once()`, and removed a duplicate function definition.
+
 ## 2.3.0-rc.8 - Background Notification Outbox Processing
 
 - **Automatic Notification Outbox Draining** (`app/services/operations_scheduler.py`): added `run_due_notification_outbox_once()` and invoked it inside `OperationsScheduler.tick_once()` under the PostgreSQL advisory lock (`OPERATIONS_SCHEDULER_LOCK_ID`), ensuring queued `notification_outbox` items are automatically delivered, retried with exponential backoff, and transitioned to terminal `sent`/`failed` states without requiring manual `POST /api/notifications/outbox/process` calls.
