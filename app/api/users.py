@@ -23,6 +23,7 @@ class UserCreateRequest(BaseModel):
     password: str = Field(..., min_length=10, max_length=128)
     display_name: str | None = Field(default=None, max_length=120)
     role: UserRole = "operator"
+    site_scoped: bool = True
 
 
 class UserPatchRequest(BaseModel):
@@ -72,6 +73,7 @@ def create_user(payload: UserCreateRequest, request: Request, db: Session = Depe
         password_hash=auth_service.hash_password(payload.password),
         role=payload.role,
         is_active=True,
+        site_scoped=payload.site_scoped,
     )
     db.add(user)
     try:
