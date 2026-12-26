@@ -148,3 +148,35 @@
 
 - **Агент `v2.0.2` на сервере `v2.3.0-rc.9`**: `ping_batch` (`192.0.2.10/32`) завершён со статусом `completed` (`progress_done=1`), `agent_version=2.0.2`, VPN-адаптер `happ-default-tun-test` отфильтрован `is_virtual_or_vpn_interface`.
 - **Обновление агента `v2.0.2 -> v2.3.0-rc.9` с тем же токеном и URL**: `agent_version` обновился до `2.3.0-rc.9`, `network_agents` count остался `1` (дубликаты не созданы), `ping_batch` завершён со статусом `completed` (`progress_done=1`).
+
+---
+
+## 5. Итоги проверки `v2.3.0-rc.11` (`5b6496f`) — расписания отчётов, отзыв прав и открытые вкладки UI
+
+### Официальные артефакты `v2.3.0-rc.11`
+
+- **Коммит**: `5b6496f704633d1cf21dcefc874c94c3e7b39ea8` (6 обязательных CI workflows `completed / success`).
+- **Backend GHCR** (`gh attestation verify --owner luciddie` passed): `ghcr.io/luciddie/infrapulse@sha256:425be88c124ee956ed3357d7cb773410ff8548a92f14c63ec032603de180eceb`
+- **Frontend GHCR** (`gh attestation verify --owner luciddie` passed): `ghcr.io/luciddie/infrapulse-frontend@sha256:f46991c3ab6fe1c8c9c2ef6c4aede315e6a5f9ea74f9add35ad3d79f1b0cc6b3`
+
+### Расписания отчётов (`ReportSchedule`) и политика планировщика
+
+- **Автоматическая внешняя отправка не реализована**: `ReportSchedule.recipient_channel` (`"archive"` / `"telegram"`, `app/api/reports.py`, `app/models/report_schedule.py`) сохраняется только как метаданные. `OperationsScheduler.run_due_report_schedules_once()` вызывает `generate_scheduled_report(db, schedule, now)` (`app/services/reports.py`), которая формирует отчёт для `site_id=schedule.site_id` и сохраняет `ReportRun` в PostgreSQL, не обращаясь к `NotificationOutbox` (`outbox_count_after_telegram_schedule = 0`).
+- **Системные и пользовательские расписания**: фоновый планировщик `OperationsScheduler` является системным исполнителем и генерирует архивы в рамках `schedule.site_id`, но доступ пользователей к просмотру, изменению, запуску, удалению и скачиванию архивов строго ограничен через `ensure_site_access()` и `ReportSchedule.site_id.in_(allowed)`.
+- **Проверка после отзыва прав (`operator`: `Site A+B -> Site A` и `-> []`)**:
+  - `GET /api/reports/schedules` возвращает `[]`.
+  - `PATCH`, `POST .../run`, `DELETE` для расписания `Site B` и унаследованного расписания с `site_id=NULL` возвращают `403`.
+  - `GET /api/reports/runs/{id}/download` для архивов `Site B` и `site_id=NULL` возвращает `403`.
+  - Создание расписания с `site_id=NULL` оператором с site-scoped правами возвращает `403`.
+
+### Переходы `global_access` и поведение открытых вкладок браузера (Playwright)
+
+- **Переходы RBAC (`operator` и `viewer`)**: сценарии `global_access=true -> Site A -> []` и `global_access=true -> []` после полного отзыва дают `0` устройств (включая скрытие `site_id=NULL`) и `report_total=0` как по API, так и в интерфейсе.
+- **Поведение открытых вкладок после отзыва прав**:
+  - API немедленно возвращает `0` устройств / `403`.
+  - Возврат фокуса вкладки (`afterFocusReturnHasOld: true`): автоматического обновления по `focus`/`visibilitychange` нет, отображается кэшированное состояние React.
+  - Навигация `Devices -> Overview` (`afterNavToOverviewHasOld: true`): `Overview` не перезапрашивает данные при смене `page` и сохраняет прежнее состояние до обновления.
+  - Навигация `Overview -> Devices` (`afterNavToDevicesHasOld: false`): страница `Devices` немедленно перезапрашивает `/api/devices` и очищает прежний список устройств.
+  - Ручное обновление `Refresh data` (`afterManualRefreshOverviewHasOld: false`): кнопка `button[aria-label='Refresh data']` увеличивает `revision`, перезапрашивает данные и немедленно очищает `Overview`.
+
+> Дефектов продукта на `v2.3.0-rc.11` не выявлено; выпуск `v2.3.0-rc.12` не требуется. Стабильный релиз `v2.3.0` остаётся замороженным до физической приёмки.
