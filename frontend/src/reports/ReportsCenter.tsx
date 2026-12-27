@@ -352,7 +352,7 @@ export function ReportsCenter({ apiKey, revision }: { apiKey: string; revision: 
         <div className="panel-head">
           <div>
             <h2>Scheduled Reports</h2>
-            <p>Configure recurring daily, weekly, or monthly reports</p>
+            <p>Configure recurring daily, weekly, or monthly archived reports (saved to Report Generation History)</p>
           </div>
           <Calendar size={18} />
         </div>

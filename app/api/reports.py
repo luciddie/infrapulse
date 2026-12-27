@@ -33,7 +33,10 @@ class ReportScheduleCreate(BaseModel):
     sla_target_pct: float = Field(default=99.9, ge=50.0, le=100.0)
     group_id: int | None = Field(default=None, ge=1)
     site_id: int | None = Field(default=None, ge=1)
-    recipient_channel: Literal["archive", "telegram"] = "archive"
+    recipient_channel: Literal["archive", "telegram"] = Field(
+        default="archive",
+        description="Metadata channel label; scheduled runs store generated archives in PostgreSQL only.",
+    )
     enabled: bool = True
 
 

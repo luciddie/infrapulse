@@ -94,6 +94,20 @@ function App(){
  const [mobileNavOpen,setMobileNavOpen]=useState(false);
  const [compactSidebar,setCompactSidebar]=useState(false);
  const mobileNavButton=useRef<HTMLButtonElement>(null);
+ const sitesReqSeq=useRef(0);
+ const dataReqSeq=useRef(0);
+ const invReqSeq=useRef(0);
+ function clearWorkspaceData(){
+  setData(null);
+  setInventory(null);
+  setFreshness(null);
+  setSitesList([]);
+  setActiveSiteId(null);
+  setSelected(null);
+  setSelectedIds([]);
+  setMonitorDevice(null);
+  setDeviceFacets({vendors:[],categories:[],sites:[]});
+ }
  useEffect(()=>{
   const breakpoint=window.matchMedia('(max-width: 650px)');
   const closeOnDesktop=()=>{if(!breakpoint.matches)setMobileNavOpen(false)};
@@ -120,6 +134,7 @@ function App(){
  useEffect(()=>{
   installAuthFetchInterceptor(()=>{
    setAuthUser(null);
+   clearWorkspaceData();
    setAuthNotice('Your session expired or was revoked. Sign in again to continue.');
   });
   const c=new AbortController();
@@ -146,8 +161,7 @@ function App(){
   setSessionRememberMe(undefined);
   setAuthNotice('');
   setKey('');
-  setSelected(null);
-  setMonitorDevice(null);
+  clearWorkspaceData();
  }
  function metadataSaved(updated:Device){
   setSelected(old=>old?.id===updated.id?updated:old);
@@ -179,18 +193,42 @@ function App(){
    const x=await response.json();if(typeof x.scan_id!=='string'||!x.scan_id){setUncertain(true);throw Error('Scan outcome unknown. Check History before trying again.');}setScanId(x.scan_id);
   }catch(e){if(e instanceof Error&&e.message.startsWith('Scan ')){setScanError(e.message);}else{setUncertain(true);setScanError('Scan outcome unknown. Check History before trying again.');}}finally{setSubmitting(false)}
  }
- useEffect(()=>{if(!canFetchApp){setSitesList([]);return;}const c=new AbortController();
+ useEffect(()=>{
+  if(!canFetchApp)return;
+  let timer:ReturnType<typeof setTimeout>|null=null;
+  const scheduleRefresh=()=>{
+   if(document.visibilityState==='hidden')return;
+   if(timer!==null)clearTimeout(timer);
+   timer=setTimeout(()=>{
+    timer=null;
+    if(document.visibilityState!=='hidden'){
+     setRevision(n=>n+1);
+    }
+   },80);
+  };
+  const onFocus=()=>scheduleRefresh();
+  const onVisibility=()=>{if(document.visibilityState==='visible')scheduleRefresh();};
+  window.addEventListener('focus',onFocus);
+  document.addEventListener('visibilitychange',onVisibility);
+  return()=>{
+   if(timer!==null)clearTimeout(timer);
+   window.removeEventListener('focus',onFocus);
+   document.removeEventListener('visibilitychange',onVisibility);
+  };
+ },[canFetchApp]);
+ useEffect(()=>{if(!authChecking&&!canFetchApp)clearWorkspaceData();},[authChecking,canFetchApp]);
+ useEffect(()=>{if(!canFetchApp){setSitesList([]);return;}const c=new AbortController();const seq=++sitesReqSeq.current;
  request<{sites:Array<{id:number;name:string;code:string}>}>('/api/sites',key,c.signal)
-  .then(res=>{if(!c.signal.aborted&&Array.isArray(res?.sites)){setSitesList(res.sites);if(activeSiteId!==null&&!res.sites.some(s=>s.id===activeSiteId))setActiveSiteId(null);}})
-  .catch(()=>{if(!c.signal.aborted){setSitesList([]);setActiveSiteId(null);}});
+  .then(res=>{if(!c.signal.aborted&&seq===sitesReqSeq.current&&Array.isArray(res?.sites)){setSitesList(res.sites);if(activeSiteId!==null&&!res.sites.some(s=>s.id===activeSiteId))setActiveSiteId(null);}})
+  .catch(()=>{if(!c.signal.aborted&&seq===sitesReqSeq.current){setSitesList([]);setActiveSiteId(null);}});
  return()=>c.abort();},[key,revision,canFetchApp]);
- useEffect(()=>{if(!canFetchApp){setLoading(false);return;}const c=new AbortController();setLoading(true);setError('');setData(null);
+ useEffect(()=>{if(!canFetchApp){setLoading(false);return;}const c=new AbortController();const seq=++dataReqSeq.current;setLoading(true);setError('');setData(null);
  const siteQ=activeSiteId!==null?`&site_id=${activeSiteId}`:'';
  const sumQ=activeSiteId!==null?`?site_id=${activeSiteId}`:'';
  Promise.all([request<Inventory>('/api/devices?limit=500&sort=last_seen&direction=desc'+siteQ,key,c.signal),request<{status:string}>('/ready',key,c.signal),request<Summary>('/api/devices/summary'+sumQ,key,c.signal).catch(()=>null)])
- .then(([inventory,ready,summary])=>{if(!c.signal.aborted){setData({inventory,ready:ready.status==='ready',summary});setSelected(old=>old&&inventory.devices.some(d=>d.id===old.id)?old:null);setMonitorDevice(old=>old&&inventory.devices.some(d=>d.id===old.id)?old:null);}})
- .catch(e=>{if(!c.signal.aborted){setError(String(e.message));setData(null);setSelected(null);setMonitorDevice(null);}})
- .finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,revision,canFetchApp,activeSiteId]);
+ .then(([inventory,ready,summary])=>{if(!c.signal.aborted&&seq===dataReqSeq.current){setData({inventory,ready:ready.status==='ready',summary});setSelected(old=>old&&inventory.devices.some(d=>d.id===old.id)?old:null);setSelectedIds(old=>old.filter(id=>inventory.devices.some(d=>d.id===id)));setMonitorDevice(old=>old&&inventory.devices.some(d=>d.id===old.id)?old:null);}})
+ .catch(e=>{if(!c.signal.aborted&&seq===dataReqSeq.current){setError(String(e.message));setData(null);setFreshness(null);setSelected(null);setSelectedIds([]);setMonitorDevice(null);}})
+ .finally(()=>{if(!c.signal.aborted&&seq===dataReqSeq.current)setLoading(false);});return()=>c.abort();},[key,revision,canFetchApp,activeSiteId]);
  useEffect(()=>{
   if(page!=='Overview'||!canFetchApp)return;
   const c=new AbortController();
@@ -214,7 +252,7 @@ function App(){
  },[page,key,revision,canFetchApp]);
  useEffect(()=>{
   if(page!=='Devices')return;
-  const c=new AbortController();setInventory(null);setInventoryBusy(true);setInventoryError('');
+  const c=new AbortController();const seq=++invReqSeq.current;setInventory(null);setInventoryBusy(true);setInventoryError('');
   const params=new URLSearchParams({limit:String(pageSize),offset:String(inventoryPage*pageSize),sort:sortBy==='recent'?'last_seen':sortBy,direction:sortBy==='recent'?'desc':'asc'});
   if(query.trim())params.set('q',query.trim());
   if(statusFilter!=='all')params.set('status',statusFilter);
@@ -224,13 +262,13 @@ function App(){
   if(activeSiteId!==null)params.set('site_id',String(activeSiteId));
   const timer=setTimeout(()=>{
    request<Inventory>('/api/devices?'+params,key,c.signal).then(result=>{
-    if(c.signal.aborted)return;
+    if(c.signal.aborted||seq!==invReqSeq.current)return;
     const last=Math.max(0,Math.ceil(result.total/pageSize)-1);
     if(inventoryPage>last){setInventoryPage(last);return}
     setInventory(result);
     setSelected(old=>old&&result.devices.some(d=>d.id===old.id)?old:null);
     setSelectedIds(old=>old.filter(id=>result.devices.some(d=>d.id===id)));
-   }).catch(e=>{if(!c.signal.aborted){setInventoryError(e.message);setInventory(null);setSelected(null);setSelectedIds([]);}}).finally(()=>{if(!c.signal.aborted)setInventoryBusy(false)});
+   }).catch(e=>{if(!c.signal.aborted&&seq===invReqSeq.current){setInventoryError(e.message);setInventory(null);setSelected(null);setSelectedIds([]);}}).finally(()=>{if(!c.signal.aborted&&seq===invReqSeq.current)setInventoryBusy(false)});
   },200);
   return()=>{clearTimeout(timer);c.abort()};
  },[page,query,statusFilter,vendorFilter,categoryFilter,siteFilter,activeSiteId,sortBy,pageSize,inventoryPage,key,revision]);
@@ -241,7 +279,7 @@ function App(){
  const monitorDevices=monitorDevice&&!devices.some(d=>d.id===monitorDevice.id)?[monitorDevice,...devices]:devices;
  const display=(v:number)=>data?String(v):'-';
  const closeMobileNavigation=()=>{setMobileNavOpen(false);requestAnimationFrame(()=>mobileNavButton.current?.focus());};
- const open=(p:typeof page)=>{setPage(p);setSelected(null);if(mobileNavOpen)closeMobileNavigation();};
+ const open=(p:typeof page)=>{setPage(p);setSelected(null);if(p==='Overview'&&page!=='Overview')setRevision(n=>n+1);if(mobileNavOpen)closeMobileNavigation();};
  if(authChecking){
   return <div className="auth-screen"><div className="panel auth-card"><p role="status" className="muted">Checking session...</p></div></div>;
  }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0-rc.12 - Stale-Session UI Refresh & Report Channel Clarification
+
+- **Open-Tab & Overview Revalidation** (`frontend/src/main.tsx`): coalesced `focus` and `visibilitychange` events into a single `revision` refresh, revalidated access when navigating to `Overview`, added monotonic request sequence guards to reject late/out-of-order responses, and cleared cached inventory, metrics, selections, and open inspector state on `401`/`403` or auth loss.
+- **Reports Schedule Clarification** (`frontend/src/reports/ReportsCenter.tsx`, `app/api/reports.py`): clarified that scheduled reports save generated archives to Report Generation History in PostgreSQL and that `recipient_channel` is a metadata-only field.
+- **Playwright Regression Tests** (`frontend/tests/v230-stale-session-refresh.spec.ts`): added `operator` and `viewer` tests for `A+B -> A -> []`, `global_access -> []`, delayed stale responses, and `403`/`401` clearing.
+
 ## 2.3.0-rc.11 - Enforce Site Scope on Report Schedule Creation
 
 - **Site-Scoped Report Schedule Creation** (`app/api/reports.py`): enforced `ensure_site_access(request, db, payload.site_id)` unconditionally in `POST /api/reports/schedules` so site-scoped users cannot create global (`site_id=None`) report schedules (`403 Forbidden`).
